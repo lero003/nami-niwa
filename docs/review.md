@@ -1,12 +1,12 @@
 # 波庭のレビューガイド
 
-波庭は、電波を感じて、光の揺れを眺める macOS アプリです。まずは「つながり」を全画面で眺めてみてください。ゆったりとした光の流れの中で、Wi-Fi の小さな変化が自然に目に留まるか、感想を聞かせてください。
+「クラゲを眺める代わりに、Wi-Fiの電波を眺めよう。」が波庭のコンセプトです。まずは「つながり」を全画面で眺めてみてください。ゆったりとした光の流れの中で、Wi-Fi の小さな変化が自然に目に留まるか、感想を聞かせてください。
 
 ## コードの読み順
 
 | 処理 | 主なファイル | 確認するところ |
 | --- | --- | --- |
-| つながり | [Connections.swift](../Sources/GardenCore/Connections.swift)・[ConnectionShader.swift](../Sources/NamiNiwa/Light/ConnectionShader.swift)・[ConnectionLabels.swift](../Sources/NamiNiwa/ConnectionLabels.swift) | 接続先と周辺記録の区別、ノイズの変化と光の関係、匿名の記録が端末と誤解されないか、視点を動かしたときの位置とラベル |
+| つながり | [Connections.swift](../Sources/GardenCore/Connections.swift)・[ConnectionShader.swift](../Sources/NamiNiwa/Light/ConnectionShader.swift)・[ConnectionLabels.swift](../Sources/NamiNiwa/ConnectionLabels.swift) | 接続先と周辺記録の区別、受信で変わる帯の幅、揺れの余韻、ノイズで立つ波の区別、匿名の記録が端末と誤解されないか、視点を動かしたときの位置とラベル |
 | 操作と接続変更 | [ViewingMode.swift](../Sources/NamiNiwa/ViewingMode.swift)・[LinkEvents.swift](../Sources/NamiNiwa/LinkEvents.swift)・[アプリのテスト](../Tests/NamiNiwaTests) | 全画面遷移、シート、接続変更の通知が得られない場合の挙動 |
 | 読み取り | [Radio.swift](../Sources/NamiNiwa/Radio.swift)・[Monitor.swift](../Sources/NamiNiwa/Monitor.swift)・[Traffic.swift](../Sources/NamiNiwa/Traffic.swift) | 接続中の Wi-Fi の値、64 ビットカウンター、欠測、デモとの切り替え |
 | 星環 | [BandField.swift](../Sources/GardenCore/BandField.swift)・[BandLegend.swift](../Sources/NamiNiwa/BandLegend.swift) | 周辺記録と接続中の値の区別、未観測帯域の除外、識別子を読まないこと |

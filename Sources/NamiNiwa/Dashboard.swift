@@ -15,13 +15,8 @@ struct Dashboard: View {
         return monitor.current == nil ? "待機中" : "観測中"
     }
 
-    private var selected: Sample? {
-        guard let cursor else { return monitor.current }
-        return monitor.history.samples.first { $0.date == cursor } ?? monitor.current
-    }
-
     var body: some View {
-        let sample = selected
+        let sample = monitor.history.selected(at: cursor)
         VStack(spacing: 15) {
             HStack(spacing: 10) {
                 Circle().fill(monitor.paused || monitor.current == nil ? .gray : monitor.input == .demo ? .orange : .mint)
@@ -32,7 +27,11 @@ struct Dashboard: View {
                 if let sample {
                     if sample.id != monitor.current?.id { Text("履歴").foregroundStyle(.secondary) }
                     if sample.marked { Image(systemName: "bookmark.fill").foregroundStyle(.yellow) }
-                    Text(sample.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(1)))
+                } else if cursor != nil {
+                    Text("欠測").foregroundStyle(.secondary)
+                }
+                if let time = sample?.date ?? cursor {
+                    Text(time, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(1)))
                         .monospacedDigit()
                 }
                 Button("30 分履歴", systemImage: "clock.arrow.circlepath") { showTimeline.toggle() }
@@ -44,7 +43,7 @@ struct Dashboard: View {
                 Divider().frame(height: 15).padding(.horizontal, 4)
                 Button("印を付ける", systemImage: "bookmark") { monitor.mark() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
-                    .disabled(monitor.current == nil || monitor.current?.marked == true)
+                    .disabled(!monitor.canMark)
                     .help("最新の測定点に印を付けます")
                 Button("印を比較", systemImage: "chart.bar.xaxis") { showMarks.toggle() }
                     .help("印の前後で測定値の平均を比較")
@@ -69,7 +68,7 @@ struct Dashboard: View {
         .padding(.horizontal, 34).padding(.bottom, 25).padding(.top, 28)
         .background(LinearGradient(colors: [.clear, .black.opacity(0.58), .black.opacity(0.78)],
                                    startPoint: .top, endPoint: .bottom))
-        .onChange(of: monitor.input) { cursor = nil }
+        .onChange(of: monitor.segment) { cursor = nil }
         .onChange(of: showMarks) { cursor = nil }
         .onHover { if !$0 { cursor = nil } }
         .alert("保存できませんでした", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -136,7 +135,7 @@ private struct MetricView: View {
                     guard let end = history.samples.last?.date else { return }
                     let fraction = min(1, max(0, (x - 3) / max(1, geo.size.width - 6)))
                     let target = end.addingTimeInterval((fraction - 1) * History.span)
-                    cursor = history.nearest(to: target)?.date
+                    cursor = target
                 }
                 Canvas { context, size in
                     guard let end = history.samples.last?.date else { return }
@@ -149,11 +148,11 @@ private struct MetricView: View {
                     var highlight: CGPoint?
                     for row in history.samples {
                         let x = (1 + row.date.timeIntervalSince(end) / History.span) * (size.width - 6) + 3
-                        if row.marked || row.date == cursor {
+                        if row.marked {
                             var tick = Path()
                             tick.move(to: CGPoint(x: x, y: 0))
                             tick.addLine(to: CGPoint(x: x, y: size.height))
-                            context.stroke(tick, with: .color(row.marked ? .yellow : .white.opacity(0.5)),
+                            context.stroke(tick, with: .color(.yellow),
                                            style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                         }
                         guard let n = metric.value(row) else { connected = false; continue }
@@ -162,6 +161,13 @@ private struct MetricView: View {
                         if connected && !row.followsGap { line.addLine(to: point) } else { line.move(to: point) }
                         connected = true
                         if row.id == sample?.id { highlight = point }
+                    }
+                    if let cursor {
+                        let x = (1 + cursor.timeIntervalSince(end) / History.span) * (size.width - 6) + 3
+                        var guide = Path()
+                        guide.move(to: CGPoint(x: x, y: 0))
+                        guide.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(guide, with: .color(.white.opacity(0.5)), lineWidth: 1)
                     }
                     context.stroke(line, with: .color(metric.tint.opacity(0.8)), lineWidth: 1.3)
                     if let p = highlight {
@@ -182,6 +188,12 @@ private struct MetricView: View {
     }
 }
 
+
+extension SampleDensity {
+    var summary: String {
+        String(format: "%d 件 · %.1f Hz · %.0f%%", count, actualHz, coverage * 100)
+    }
+}
 
 private struct Comparisons: View {
     let history: History
@@ -206,6 +218,7 @@ private struct Comparisons: View {
                             Text("受信強度")
                             Text("ノイズ")
                             Text("SNR")
+                            Text("件数・実測頻度・充足率")
                         }.foregroundStyle(.secondary)
                         ForEach(marks.reversed()) { mark in
                             GridRow {
@@ -214,13 +227,22 @@ private struct Comparisons: View {
                                 Text(delta(result?.signal))
                                 Text(delta(result?.noise))
                                 Text(delta(result?.snr))
+                                if let result {
+                                    VStack(alignment: .leading) {
+                                        Text("前  " + result.before.summary)
+                                        Text("後  " + result.after.summary)
+                                        if result.isSparse { Text("参考値").foregroundStyle(.orange) }
+                                    }.font(.caption)
+                                } else {
+                                    Text("—")
+                                }
                             }
                         }
                     }.monospacedDigit()
-                }.frame(height: min(CGFloat(marks.count + 1) * 30, 190))
-                Text("前後の測定が足りない場合や中断がある場合は「—」で表示します。印の位置は 30 分履歴でも確認できます。")
+                }.frame(height: min(CGFloat(marks.count) * 64 + 34, 210))
+                Text("設定頻度の 70% 未満は参考値です。前後 10 秒がそろわないときや中断・欠測があるときは「—」で表示します。")
                     .font(.callout).foregroundStyle(.secondary)
             }
-        }.padding(20).frame(width: 354)
+        }.padding(20).frame(width: 530)
     }
 }

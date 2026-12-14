@@ -14,6 +14,7 @@ struct SceneSettings: Equatable {
     var reduced = false
     var lowPower = false
     var localized = false
+    var segment = 0
     var sampleDate: Date?
     // World x, world depth, amplitude, age in seconds at the newest reading.
     var waves: [SIMD4<Float>] = []
@@ -65,11 +66,19 @@ final class GardenView: MTKView {
     var scene = SceneSettings() {
         didSet {
             guard oldValue != scene else { return }
+            if oldValue.connections.isEmpty != scene.connections.isEmpty || oldValue.segment != scene.segment {
+                energy = SIMD3(0.5, scene.noise ?? 0.24, 0)
+                light = 0
+            }
             if oldValue.sampleDate != scene.sampleDate { sampleElapsed = 0 }
             if oldValue.lowPower != scene.lowPower { preferredFramesPerSecond = scene.lowPower ? 15 : 30 }
             if oldValue.still != scene.still { updateTimer() }
             if scene.still && !hiddenByWindow { needsDisplay = true }
         }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
     }
 
     override func viewDidMoveToWindow() {
@@ -126,9 +135,10 @@ final class GardenView: MTKView {
             sampleElapsed += dt
         }
         let target = SIMD3(scene.signal, scene.noise ?? 0.24, scene.change)
-        let rate = SIMD3<Float>(3.2, 3.2, target.z > energy.z ? 10 : 5)
+        let rate = SIMD3<Float>(scene.connections.isEmpty ? 3.2 : 2, 3.2, target.z > energy.z ? 10 : 5)
         energy += (target - energy) * (scene.still ? SIMD3(repeating: 1) : 1 - exp(-dt * rate))
-        light += (scene.variation - light) * (scene.still ? 1 : 1 - exp(-dt * 3))
+        let fade: Float = !scene.connections.isEmpty && scene.variation < light ? 0.8 : 3
+        light += (scene.variation - light) * (scene.still ? 1 : 1 - exp(-dt * fade))
         var frame = scene
         // Smooth anonymous rank slots without matching networks across snapshots.
         if !scene.still && !displayedPoints.isEmpty {

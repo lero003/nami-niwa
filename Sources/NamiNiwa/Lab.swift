@@ -104,7 +104,7 @@ struct Lab: View {
             } else {
                 note("連続した約 22 秒分の測定を待っています。頻度変更や中断後は新しい区間で計算します。")
             }
-            Toggle("受信の揺れで照らす（星環・波紋・光跡）", isOn: $adaptiveLight)
+            Toggle("受信の揺れで照らす", isOn: $adaptiveLight)
             note("送受信の括弧内は集計できた時間の割合です。MAD は中央値からのずれの中央値です。回数は区間内で値が変わった回数です。OS が同じ値を返しても欠測には数えません。")
         }
     }
@@ -125,6 +125,7 @@ struct Lab: View {
             pair("接続規格", link?.phy ?? "—", "幅", link?.width.map { "\($0) MHz" } ?? "—")
             pair("送信レート", text(link?.rate, "Mbps"), "送信電力", link?.power.map { "\($0) mW" } ?? "—")
             if monitor.input == .live {
+                note("接続変更通知　" + monitor.notificationStatus)
                 Toggle("この Mac の通信量を集計する", isOn: $model.measureTraffic)
                     .disabled(monitor.trial.active)
                 note("Mac の対応帯域  \(monitor.bands ?? "—")　現在の接続先は右上に表示")

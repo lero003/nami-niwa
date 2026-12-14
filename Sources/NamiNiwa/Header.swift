@@ -125,9 +125,9 @@ private struct WaveMark: View {
 private struct Guide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("電波を感じて、光の揺れを眺める。").font(.title3.bold())
-            Text("「つながり」の白い点がこの Mac、青緑の点が接続先です。受信の強さが光に映り、Mac で受けたノイズが変わると、点と点の間に波が立ちます。")
-            Text("「周辺も表示」で、macOS に残る Wi-Fi の記録が 1 件ずつ小さな光になります。古い記録や接続先を含むことがあります。端末の台数や通信相手を示すものではありません。")
+            Text("クラゲを眺める代わりに、\nWi-Fiの電波を眺めよう。").font(.title3.bold())
+            Text("白い点がこの Mac、青緑の点が接続先です。ふたつを結ぶ光の帯は、受信の強さに合わせてふくらんだり、細くなったり。揺れが続くと光がにじみ、ノイズが変わると波が立ちます。")
+            Text("「周辺も表示」の小さな光は、macOS に残る Wi-Fi の記録です。古い記録や接続先も含み、端末の台数や通信相手は分かりません。")
             Text("周辺の光の色や配置は演出です。Mac だけでは途中の干渉やその原因は分かりません。")
             Divider()
             Text("ドラッグで視点を変え、ダブルクリックで全画面へ。Esc で戻ります。右上のスライダーから星環や光跡にも切り替えられます。")
@@ -151,16 +151,16 @@ private struct ResponseMeter: View {
         let response = noiseOnly ? Double(history.noiseResponse(sensitivity)) : history.samples.last?.response(sensitivity) ?? 0
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(noiseOnly ? "直近 1 秒の変化" : "直近 1 秒")
+                Text("直近 1 秒の最大差")
                 Spacer()
-                if !noiseOnly { Text("受信 \(signal.map(String.init) ?? "—") dB") }
+                Text("受信 \(signal.map(String.init) ?? "—") dB")
                 Text("ノイズ \(noise.map(String.init) ?? "—") dB")
             }.font(.caption).monospacedDigit()
             ProgressView(value: response)
                 .tint(.mint)
-                .accessibilityLabel("粒子の反応")
+                .accessibilityLabel(noiseOnly ? "ノイズによる波の強さ" : "粒子の反応")
                 .animation(.easeOut(duration: 0.15), value: response)
         }
-        .help("直近 1 秒の隣り合う測定値の最大差と、感度を反映した粒子の反応です。")
+        .help("直近 1 秒の隣り合う測定値の最大差と、感度を反映した波の強さです。つながりではノイズだけが波を立てます。")
     }
 }

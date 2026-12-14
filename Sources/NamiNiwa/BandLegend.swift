@@ -88,6 +88,10 @@ struct BandDetails: View {
             if includeCachedBands && monitor.cacheStatus != .available {
                 Text(monitor.cacheStatus.rawValue + "。周辺記録は「つながり」「星環」で利用できます。")
             }
+            if includeCachedBands, let readAt = monitor.cacheReadAt {
+                Text("波庭の読み出し　\(readAt.formatted(date: .omitted, time: .standard))")
+                    .font(.callout).monospacedDigit()
+            }
             Text("つながりは受信の強い順に最大 24 件、星環は帯域ごとの最大値を使います。記録には接続先も含まれる場合があります。")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             Text("有効時は約 10 秒ごとに既存の記録を読みます。測定時刻は不明です。追加のスキャンや名前・識別子の読み取りは行いません。")

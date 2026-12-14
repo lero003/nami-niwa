@@ -3,6 +3,7 @@ import Foundation
 public struct SiteComparison: Sendable {
     public struct Track: Sendable {
         public let values: [Double?]
+        public let density: [SampleDensity?]
         public let baseline: Double
         public var missing: Int { values.filter { $0 == nil }.count }
         public func shift(at index: Int) -> Double? { values[index].map { $0 - baseline } }
@@ -36,9 +37,9 @@ public struct SiteComparison: Sendable {
         let length = (end - origin) / 1000
         guard length >= 10 else { throw SiteError.noOverlap }
 
-        func bins(_ trace: SiteTrace, start: Int) -> [Double?] {
+        func bins(_ trace: SiteTrace, start: Int) -> (values: [Double?], density: [SampleDensity?]) {
             var sum = [Int](repeating: 0, count: length)
-            var counts = sum
+            var counts = sum, rates = sum
             var invalid = [Bool](repeating: false, count: length)
             var prior: SiteTrace.Row?
             for row in trace.rows {
@@ -53,19 +54,27 @@ public struct SiteComparison: Sendable {
                 prior = row
                 guard t >= 0, t < length*1000 else { continue }
                 let i = t/1000
+                rates[i] = row.hz
                 if let value = row.value(metric) {
                     sum[i] += value
                     counts[i] += 1
                 } else { invalid[i] = true }
             }
-            return counts.indices.map { i in
-                invalid[i] || counts[i] == 0 ? nil : Double(sum[i])/Double(counts[i])
+            let density: [SampleDensity?] = counts.indices.map { i in
+                guard !invalid[i], counts[i] > 0 else { return nil }
+                return SampleDensity(count: counts[i], seconds: 1, targetHz: rates[i])
             }
+            let values = counts.indices.map { i in
+                density[i].map { Double(sum[i]) / Double($0.count) }
+            }
+            return (values, density)
         }
 
         let first = bins(left, start: origin)
         let second = bins(right, start: origin-shift)
-        let valid = first.indices.map { first[$0] != nil && second[$0] != nil }
+        let valid = first.values.indices.map {
+            first.density[$0]?.isSparse == false && second.density[$0]?.isSparse == false
+        }
         var run = 0
         var range: Range<Int>?
         for i in valid.indices {
@@ -73,9 +82,9 @@ public struct SiteComparison: Sendable {
             if run == 10 { range = (i-9)..<(i+1); break }
         }
         guard let range else { throw SiteError.noReference }
-        func track(_ values: [Double?]) -> Track {
-            let base = values[range].compactMap { $0 }.sorted()
-            return Track(values: values, baseline: (base[4]+base[5])/2)
+        func track(_ bins: (values: [Double?], density: [SampleDensity?])) -> Track {
+            let base = bins.values[range].compactMap { $0 }.sorted()
+            return Track(values: bins.values, density: bins.density, baseline: (base[4]+base[5])/2)
         }
         a = track(first)
         b = track(second)
@@ -106,7 +115,11 @@ public struct SiteComparison: Sendable {
             var row = [isDemo ? "demo" : "live", iso.string(from: t),
                        iso.string(from: t.addingTimeInterval(-Double(offsetMS)/1000)),
                        aligned ? "mark" : "utc", String(offsetMS), reference.contains(i) ? "1" : "0"]
-            for value in [a.values[i],b.values[i],a.baseline,b.baseline,a.shift(at: i),b.shift(at: i)] {
+            // Keep the existing CSV schema. Reference-only seconds are shown in the UI.
+            let useA = a.density[i]?.isSparse == false
+            let useB = b.density[i]?.isSparse == false
+            for value in [useA ? a.values[i] : nil, useB ? b.values[i] : nil, a.baseline, b.baseline,
+                          useA ? a.shift(at: i) : nil, useB ? b.shift(at: i) : nil] {
                 row.append(value.map { String($0) } ?? "")
             }
             rows.append(row.joined(separator: ","))

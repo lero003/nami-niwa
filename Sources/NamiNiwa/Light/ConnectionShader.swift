@@ -93,6 +93,7 @@ Dot connectionDot(uint vid, constant Params& p, constant float4* fronts,
         float roll = 6.28*strand + 5*u - t*0.52;
         float ripple = sin(freq) + 0.45*cos(curl) + 0.55*sin(roll);
         float width = main ? 0.071 : 0.019;
+        if (main) width *= 1.0 + 0.85*(p.camera.z - 0.5);
         width *= 0.83 + 0.85*noise;
         float veil = 0.006 + ((main ? 0.095 : 0.022) + noise*0.08 + 0.13*disturbance)*pow(b,4.0);
         float h = width*ripple + (main ? 0.062 : 0.017)*(strand-0.5) + (main ? 0.16 : 0.09)*twist;
@@ -113,8 +114,9 @@ Dot connectionDot(uint vid, constant Params& p, constant float4* fronts,
         light *= (0.12 + 0.88*envelope)*(1.0+2.9*disturbance);
         light *= node.w*(main ? 1.86 : 1.23*sqrt(16000.0/float(perRecord)))*span;
         if (j >= (main ? 38000u : perRecord*4u/5u)) {
-            size *= 5.4;
-            light *= 0.056;
+            float halo = main ? p.waves.y : 0.0;
+            size *= 5.4 + 6.0*halo;
+            light *= 0.056 + 0.04*halo;
         }
     } else {
         pos = float2(2.2*a-1.1+0.025*sin(0.3*time+b*80),2*b-1+0.041*cos(0.18*time+c*50));

@@ -49,7 +49,7 @@ struct GardenScreen: View {
     private func settings(_ points: [Connections.Point]) -> SceneSettings {
         let sample = monitor.current
         let reading = sample?.reading
-        let signal = Float((reading?.signal ?? -65) + 90) / 60
+        let signal = style == .links ? monitor.history.linkWidth(sensitivity) : Float((reading?.signal ?? -65) + 90) / 60
         let showTraffic = style != .links && (monitor.measureTraffic || monitor.input == .demo)
         let waves = localized && !reduceMotion ? monitor.history.ripples(sensitivity, noiseOnly: style == .links) : []
         let response: Float
@@ -58,14 +58,15 @@ struct GardenScreen: View {
         else { response = Float(sample?.response(sensitivity) ?? 0) }
         let light = monitor.history.networkLight(packets: showTraffic && packetLight,
                                                  errors: showTraffic && errorLight, reduceMotion: reduceMotion)
+        let glow = style == .links ? monitor.variation?.linkGlow : monitor.variation?.glow
         return SceneSettings(yaw: yaw, pitch: pitch, signal: min(1, max(0, signal)),
             noise: reading?.noiseWeight, change: response,
             palette: palette, trails: style == .trails, zen: zen, dim: reading == nil,
             still: monitor.paused, reduced: reduceMotion, lowPower: lowPower,
             localized: localized,
-            sampleDate: sample?.date,
+            segment: monitor.segment, sampleDate: sample?.date,
             waves: waves.map(\.vector),
-            variation: !reduceMotion && style != .links && adaptiveLight ? (monitor.variation?.glow ?? 0) : 0,
+            variation: !reduceMotion && adaptiveLight ? (glow ?? 0) : 0,
             packets: light.packets, faultAge: light.faultAge,
             orbit: style == .orbit ? (includeCachedBands ? monitor.field : BandField(reading)).vector
                 : (style == .links ? .zero : nil),

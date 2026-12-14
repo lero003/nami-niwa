@@ -4,6 +4,7 @@ import MetalKit
 // No measurement, file access, or networking in the system-hosted view.
 @objc(NamiNiwaSaverView)
 final class WaveSaver: ScreenSaverView {
+    private let notifications = NSWorkspace.shared.notificationCenter
     private var garden: GardenView?
 
     override init?(frame: NSRect, isPreview: Bool) {
@@ -14,12 +15,15 @@ final class WaveSaver: ScreenSaverView {
         view.isPaused = true // ScreenSaverView owns the frame timer.
         addSubview(view)
         garden = view
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateMotion),
+        notifications.addObserver(self, selector: #selector(updateMotion),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         updateMotion()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    deinit { notifications.removeObserver(self) }
+
     @objc private func updateMotion() {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         animationTimeInterval = reduced ? 1 : 1.0 / (isPreview ? 15.0 : 30.0)

@@ -23,7 +23,11 @@ final class Monitor {
         case available = "周辺記録"
     }
     private(set) var cacheStatus = CacheStatus.off
-    private(set) var cache: BandCache?
+    private(set) var cacheReadAt: Date?
+    private(set) var cache: BandCache? {
+        didSet { cacheReadAt = cache == nil ? nil : Date() }
+    }
+    var notificationStatus = "確認中"
     private(set) var segment = 0
     private var resetOnResume = false
 
@@ -122,7 +126,12 @@ final class Monitor {
         message = source == .live ? "接続を確認中" : nil
     }
 
-    func mark() { history.mark() }
+    var canMark: Bool { !paused && !history.interrupted && current?.marked == false }
+
+    func mark() {
+        guard canMark else { return }
+        history.mark(at: Date())
+    }
 
     func record(_ reading: Reading, at now: Date = Date()) {
         if let current, current.reading.channel != reading.channel {

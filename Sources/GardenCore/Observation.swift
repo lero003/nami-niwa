@@ -65,7 +65,17 @@ public struct Sample: Sendable, Identifiable {
     public let interval: Double?
     public let flow: Flow?
     public let followsGap: Bool
-    public var marked = false
+    public fileprivate(set) var markedAt: Date?
+    public var marked: Bool { markedAt != nil }
+}
+
+public struct SampleDensity: Equatable, Sendable {
+    public let count: Int
+    let seconds: Int
+    let targetHz: Int
+    public var actualHz: Double { Double(count) / Double(seconds) }
+    public var coverage: Double { min(1, actualHz / Double(targetHz)) }
+    public var isSparse: Bool { coverage < 0.7 }
 }
 
 public struct History: Sendable {
@@ -137,9 +147,18 @@ public struct History: Sendable {
         return nearest
     }
 
-    public mutating func mark() {
-        guard let current = samples.last, !current.marked else { return }
-        samples[samples.count - 1].marked = true
+    /// A cursor inside a break stays empty even close to the edge of the break.
+    public func selected(at cursor: Date?) -> Sample? {
+        guard let cursor else { return samples.last }
+        guard let first = samples.first, first.date <= cursor,
+              let next = samples.first(where: { $0.date >= cursor }),
+              !next.followsGap || next.date == cursor else { return nil }
+        return nearest(to: cursor)
+    }
+
+    public mutating func mark(at date: Date? = nil) {
+        guard !interrupted, let current = samples.last, !current.marked else { return }
+        samples[samples.count - 1].markedAt = date ?? current.date
         timeline.mark(current.date)
     }
 
@@ -161,13 +180,17 @@ public struct History: Sendable {
             guard a.count == before.count, b.count == after.count else { return nil }
             return Double(b.reduce(0, +)) / Double(b.count) - Double(a.reduce(0, +)) / Double(a.count)
         }
-        return Comparison(signal: difference { $0.signal }, noise: difference { $0.noise }, snr: difference { $0.snr })
+        return Comparison(signal: difference { $0.signal }, noise: difference { $0.noise }, snr: difference { $0.snr },
+                          before: SampleDensity(count: before.count, seconds: 10, targetHz: mark.cadence.rawValue),
+                          after: SampleDensity(count: after.count, seconds: 10, targetHz: mark.cadence.rawValue))
     }
 
     public struct Comparison: Equatable, Sendable {
         public let signal: Double?
         public let noise: Double?
         public let snr: Double?
+        public let before, after: SampleDensity
+        public var isSparse: Bool { before.isSparse || after.isSparse }
     }
 
     public static func demo(until end: Date, length: Int = 120) -> Self {
@@ -181,7 +204,7 @@ public struct History: Sendable {
     public func csv(isDemo: Bool) -> String {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var lines = ["source,time_utc,channel,rssi_dBm,noise_dBm,snr_dB,mark,tx_rate_Mbps,tx_power_mW,width_MHz,phy,wifi_bytes_per_s,interval_s,gap,rx_Bps,tx_Bps,rx_pps,tx_pps,rx_errors,tx_errors,input_drops,target_Hz"]
+        var lines = ["source,time_utc,channel,rssi_dBm,noise_dBm,snr_dB,mark,tx_rate_Mbps,tx_power_mW,width_MHz,phy,wifi_bytes_per_s,interval_s,gap,rx_Bps,tx_Bps,rx_pps,tx_pps,rx_errors,tx_errors,input_drops,target_Hz,mark_event_utc"]
         for sample in samples {
             let r = sample.reading
             let flow = sample.flow
@@ -203,6 +226,7 @@ public struct History: Sendable {
                 row.append(number.map(String.init) ?? "")
             }
             row.append(String(sample.cadence.rawValue))
+            row.append(sample.markedAt.map { iso.string(from: $0) } ?? "")
             lines.append(row.joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"

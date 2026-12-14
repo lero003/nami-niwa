@@ -7,12 +7,21 @@ final class ViewingMode: NSObject {
     private(set) var active = false
     @ObservationIgnored private weak var window: NSWindow?
     private var enteredHere = false
-    private var transition: Task<Void, Never>?
+    @ObservationIgnored private var transition: Task<Void, Never>?
+
+    deinit {
+        transition?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
 
     func attach(_ target: NSWindow?) {
         guard window !== target else { return }
         let center = NotificationCenter.default
         center.removeObserver(self)
+        transition?.cancel()
+        transition = nil
+        enteredHere = false
+        active = false
         window = target
         guard let target else { return }
         for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification] {

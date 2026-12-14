@@ -52,6 +52,9 @@ public struct SignalStats: Equatable, Sendable {
 public struct Variation: Equatable, Sendable {
     public let recent: SignalStats
     public let reference: SignalStats
+    // Only sustained changes add a halo to the link. One excursion has at most two edges.
+    public var linkGlow: Float { recent.transitions >= 3 ? glow : 0 }
+
     public var shift: Double { recent.mean - reference.mean }
 
     // Display-only normalization. Never interpret this as a detection probability.
@@ -66,6 +69,22 @@ public struct Variation: Equatable, Sendable {
 }
 
 extension History {
+    /// Neutral at 0.5. Compare only with the preceding three seconds of this segment.
+    public func linkWidth(_ sensitivity: Sensitivity) -> Float {
+        guard let latest = samples.last, !latest.followsGap else { return 0.5 }
+        var total = 0, count = 0
+        for row in samples.dropLast().reversed() {
+            if latest.date.timeIntervalSince(row.date) > 3 { break }
+            total += row.reading.signal
+            count += 1
+            if row.followsGap { break }
+        }
+        guard count > 0 else { return 0.5 }
+        let delta = Double(latest.reading.signal) - Double(total) / Double(count)
+        let gain = Float(sensitivity.amplitude(for: abs(delta)))
+        return 0.5 + (delta > 0 ? gain : -gain) * 0.45
+    }
+
     func window(ending end: Date, seconds: Double) -> SignalStats? {
         let start = end.addingTimeInterval(-seconds)
         guard let last = samples.lastIndex(where: { $0.date <= end }),

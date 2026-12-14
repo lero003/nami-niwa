@@ -56,7 +56,7 @@ struct SitePlayback: View {
                     .accessibilityLabel("比較する秒")
                 Text("\(index+1) / \(pair.count) 秒").frame(minWidth: 84, alignment: .trailing)
             }
-            Text("基準は両方の値がそろう最初の 10 秒の中央値。輪は 1 秒平均の変化量を表し、空間の位置や方向は推定しません。")
+            Text("基準は両地点で毎秒 70% 以上そろう最初の 10 秒の中央値。輪は 1 秒平均の変化量を表します。位置や方向は演出です。")
                 .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: session.playing) {
@@ -76,16 +76,22 @@ struct SitePlayback: View {
     }
 
     private func readout(_ site: Station, _ track: SiteComparison.Track, _ tint: Color) -> some View {
-        HStack {
-            Text(site.tag).foregroundStyle(tint).bold()
-            Text(String(site.name.prefix(10))).lineLimit(1)
-            Spacer()
-            if let current = track.values[index], let delta = track.shift(at: index) {
-                Text(String(format: "%.1f ",current) + pair.metric.unit)
-                Text(String(format: "%+.1f dB",delta)).foregroundStyle(tint).bold()
-            } else { Text("欠測").foregroundStyle(.secondary) }
-            Text(String(format: "基準 %.1f",track.baseline)).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity).font(.callout)
+        VStack(alignment: .trailing, spacing: 3) {
+            HStack {
+                Text(site.tag).foregroundStyle(tint).bold()
+                Text(String(site.name.prefix(10))).lineLimit(1)
+                Spacer()
+                if let current = track.values[index], let delta = track.shift(at: index) {
+                    Text(String(format: "%.1f ", current) + pair.metric.unit)
+                    Text(String(format: "%+.1f dB", delta)).foregroundStyle(tint).bold()
+                } else { Text("欠測").foregroundStyle(.secondary) }
+                Text(String(format: "基準 %.1f", track.baseline)).foregroundStyle(.secondary)
+            }.font(.callout)
+            let density = track.density[index]
+            let sparse = density?.isSparse == true
+            Text((sparse ? "参考値  " : "") + (density?.summary ?? "—"))
+                .font(.caption).foregroundStyle(sparse ? Color.orange : .secondary)
+        }.frame(maxWidth: .infinity)
     }
 }
 

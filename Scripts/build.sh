@@ -27,8 +27,8 @@ bundle() {
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>local.naminiwa.$suffix</string>
 <key>CFBundlePackageType</key><string>$kind</string>
-<key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>0.7.1</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>NSHumanReadableCopyright</key><string>© 2026 葉桜ラボ (Hazakura Lab)</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 $extra

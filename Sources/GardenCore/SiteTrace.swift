@@ -16,7 +16,7 @@ public enum SiteError: LocalizedError, Equatable {
         case .unmatchedSources: "実測と合成は比較できません。もう一方も同じ種類の記録にしてください。"
         case .duplicate: "両地点の記録が同一です。もう一方の Mac の CSV を選んでください。"
         case .noOverlap: "共通の時間が 10 秒未満です。記録の時間帯と印の選択を確認してください。"
-        case .noReference: "両地点に連続した 10 秒分の値が必要です。指標や測定区間を確認してください。"
+        case .noReference: "両地点で毎秒 70% 以上の測定が連続して 10 秒分必要です。指標や測定区間を確認してください。"
         case .noMark: "両地点で同じ合図につけた印を選んでください。"
         }
     }

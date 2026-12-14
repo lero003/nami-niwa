@@ -1,7 +1,7 @@
 import CoreWLAN
 
 /// Event payloads only name the interface. Never query the old or new network identifier.
-private final class LinkEvents: NSObject, CWEventDelegate {
+final class LinkEvents: NSObject, CWEventDelegate {
     let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let interface: String?
 
@@ -13,12 +13,27 @@ private final class LinkEvents: NSObject, CWEventDelegate {
 
     func linkDidChangeForWiFiInterface(withName interfaceName: String) { changed(interfaceName) }
     func bssidDidChangeForWiFiInterface(withName interfaceName: String) { changed(interfaceName) }
-    func clientConnectionInterrupted() { changes.continuation.yield(()) }
-    func clientConnectionInvalidated() { changes.continuation.yield(()) }
+    func clientConnectionInterrupted() { changes.continuation.finish() }
+    func clientConnectionInvalidated() { changes.continuation.finish() }
 }
 
 extension Monitor {
     func watchConnection() async {
+        var delay = 1
+        while !Task.isCancelled {
+            let start = ContinuousClock.now
+            let interrupted = await subscribe()
+            guard !Task.isCancelled, interrupted else { return }
+            notificationStatus = "再接続中"
+            connectionChanged()
+            if start.duration(to: .now) > .seconds(30) { delay = 1 }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            delay = min(30, delay * 2)
+        }
+    }
+
+    // A lost client ends the stream. An unsupported registration leaves polling alone.
+    private func subscribe() async -> Bool {
         let client = CWWiFiClient.shared()
         let events = LinkEvents(interface: client.interface()?.interfaceName)
         client.delegate = events
@@ -38,10 +53,16 @@ extension Monitor {
                 client.delegate = nil
             }
         }
-        guard !registered.isEmpty else { return }
+        guard !registered.isEmpty else {
+            notificationStatus = "利用不可（定期読み取りのみ）"
+            return false
+        }
+        notificationStatus = registered.count == 2 ? "登録済み"
+            : (registered.contains(.bssidDidChange) ? "接続先のみ" : "リンク状態のみ")
         for await _ in events.changes.stream {
-            if Task.isCancelled { return }
+            if Task.isCancelled { return false }
             connectionChanged()
         }
+        return true
     }
 }

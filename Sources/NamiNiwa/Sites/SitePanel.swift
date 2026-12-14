@@ -32,7 +32,7 @@ struct SitePanel: View {
                     .popover(isPresented: $help) { instructions }
                 Button("比較 CSV", systemImage: "square.and.arrow.up") { export() }
                     .disabled(session.pair == nil)
-                    .help("補正前の時刻と各地点の値・基準・差を保存します。仮名と配置は含みません")
+                    .help("補正前の時刻と各地点の値・基準・差を保存します。参考値と欠測は空欄です。仮名と配置は含みません")
                 Button("デモ") {
                     if session.example || (session.a.trace == nil && session.b.trace == nil) {
                         Task { await session.showExample() }
@@ -171,7 +171,7 @@ struct SitePanel: View {
             if let a = session.a.trace, let b = session.b.trace, a.channel != b.channel {
                 Text("チャンネルが異なります").foregroundStyle(.orange)
             } else if let pair = session.pair {
-                Text("共通 \(pair.commonCount) / \(pair.count) 秒").foregroundStyle(.secondary)
+                Text("両地点で充足率 70% 以上  \(pair.commonCount) / \(pair.count) 秒").foregroundStyle(.secondary)
             }
         }.font(.callout)
     }
