@@ -14,7 +14,9 @@
   <img src="docs/garden.gif" width="100%" alt="つながり。白い点から青緑の光へ波が走り、周りの細い光も揺れる">
 </picture>
 
-[ソースをダウンロード（main の ZIP）](https://github.com/lero003/nami-niwa/archive/refs/heads/main.zip)　·　[Mac で起動する](#mac-で起動する)　·　[最初の 1 分](#最初の-1-分)
+**[波庭 v0.7.1 をダウンロード（DMG）](https://github.com/lero003/nami-niwa/releases/download/v0.7.1/NamiNiwa-0.7.1-universal.dmg)**　·　[リリース情報](https://github.com/lero003/nami-niwa/releases/tag/v0.7.1)　·　[最初の 1 分](#最初の-1-分)
+
+macOS 14 以降の Metal 対応 Mac 向け。Apple Silicon と Intel に対応する Universal 版です。Developer ID で署名し、Apple の公証を受けています。
 
 ## 眺めてみる
 
@@ -28,16 +30,13 @@
 | ![粒の面を伝わる波](docs/ripples.png) | ![黒い空間を舞う光の尾](docs/trails.png) |
 | 受信強度とノイズの変化が、粒の上で波紋になって重なります。 | 黒い背景に光の尾が流れます。配色を変えて、夜のデスクにも。 |
 
-粒が流れ続けるのは演出です。「つながり」では、受信が強まると帯がふくらみ、弱まると細くなります。揺れが続くと淡い光がにじみ、ノイズが変わると波が立ちます。画像と動画にはすべて合成データを使っています。
+粒が流れ続けるのは演出です。「つながり」では、直前の約 3 秒と比べて受信が強まると帯がふくらみ、弱まると細くなります。同じ強さが続くと、帯は元の幅に戻ります。揺れが続くと淡い光がにじみ、ノイズが変わると波が立ちます。画像と動画にはすべて合成データを使っています。
 
 ## Mac で起動する
 
-macOS 14 以降、Metal 対応 Mac、Swift 6 が使える Xcode が必要です。ダウンロードした ZIP を展開し、ターミナルでそのフォルダに移動して実行します。
-
-```sh
-Scripts/build.sh app
-open dist/波庭.app
-```
+1. [DMG](https://github.com/lero003/nami-niwa/releases/download/v0.7.1/NamiNiwa-0.7.1-universal.dmg) を開きます。
+2. 「波庭」を隣の「Applications」フォルダにドラッグします。
+3. 「アプリケーション」から「波庭」を開きます。初回は「開く」を選びます。
 
 起動すると接続中の Wi-Fi の変化が光に映ります。Wi-Fi が使えないときも、左下の「デモ」で楽しめます。実測とデモを切り替えると履歴がリセットされます。
 
@@ -82,22 +81,23 @@ open dist/波庭.app
 
 ## ビルドと動作確認
 
-外部の Swift パッケージはありません。`xcode-select -p` で Xcode 内の Developer ディレクトリが選ばれていることを確認してください。
+[v0.7.1 のソースコード（ZIP）](https://github.com/lero003/nami-niwa/archive/refs/tags/v0.7.1.zip) からビルドするには、Swift 6 が使える Xcode が必要です。外部の Swift パッケージはありません。`xcode-select -p` で Xcode 内の Developer ディレクトリが選ばれていることを確認し、ターミナルで展開したフォルダに移動します。
 
 ```sh
 swift test
 Scripts/build.sh
+open dist/波庭.app
 ```
 
 | 環境 | 確認範囲 |
 | --- | --- |
 | Apple Silicon | macOS 27.2.1、Xcode 27.2 でアプリをビルドし、主要操作を確認 |
-| Intel Mac / macOS 14 | 実機では未確認。ビルドは実行した Mac のアーキテクチャ向け |
+| Intel Mac / macOS 14 | 実機では未確認。配布版は両アーキテクチャのビルドと署名を検証 |
 | スクリーンセーバー | テスト用ホストで読み込みを確認。システム設定への登録とロック画面での動作は未確認 |
 
-`Scripts/build.sh` はアプリと試作のスクリーンセーバーを作り、署名を検証します。`app` または `saver` を指定すると片方だけをビルドします。ローカル用の署名で、一般配布用の署名・公証はしていません。
+`Scripts/build.sh` はアプリと試作のスクリーンセーバーを作り、署名を検証します。`app` または `saver` を指定すると片方だけをビルドします。このコマンドで作るのは、ビルドした Mac 向けのローカル署名版です。配布版（`dev.hazakura.naminiwa`）は設定を別に管理するため、ローカル版の表示設定は引き継ぎません。
 
-`dist/波庭.saver` は Wi-Fi を読み取らずに光跡を描きます。アプリの全画面表示も、画面ロックやスリープの設定には影響しません。
+スクリーンセーバーは試作のため配布用 DMG には含めていません。`dist/波庭.saver` は Wi-Fi を読み取らずに光跡を描きます。アプリの全画面表示も、画面ロックやスリープの設定には影響しません。
 
 プレビューの再生成には ffmpeg が必要です。`Scripts/gallery.sh` で「つながり」と「光跡」の画像、8 秒の GIF、2 本の動画を生成できます。`Scripts/preview.sh --orbit` で星環、`--network` で通信の演出も書き出せます。`Scripts/compare-rates.sh` は自宅の Wi-Fi で読み取り負荷を比べる実測用です。
 
