@@ -16,8 +16,8 @@ bundle() {
 <key>CFBundleExecutable</key><string>$name</string>
 <key>CFBundleIdentifier</key><string>local.naminiwa.$suffix</string>
 <key>CFBundlePackageType</key><string>$kind</string>
-<key>CFBundleShortVersionString</key><string>0.4.0</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.6.2</string>
+<key>CFBundleVersion</key><string>9</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 $extra
 </dict>
@@ -41,7 +41,7 @@ if [[ "${1:-}" != saver ]]; then
     sign "$app"
 fi
 if [[ "${1:-}" != app ]]; then
-    saver="dist/波庭.saver"
+    saver="${SAVER_OUTPUT:-dist/波庭.saver}"
     bundle "$saver" WaveSaver saver BNDL '<key>NSPrincipalClass</key><string>NamiNiwaSaverView</string>'
     swiftc -swift-version 6 -O -target "$(uname -m)-apple-macosx14.0" -module-name WaveSaver \
         -whole-module-optimization -emit-object \

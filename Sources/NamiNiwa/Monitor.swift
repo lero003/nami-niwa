@@ -1,4 +1,3 @@
-import CoreWLAN
 import GardenCore
 import Observation
 import Foundation
@@ -8,39 +7,6 @@ enum Input: String, CaseIterable {
     case demo = "デモ"
 }
 
-private actor Radio {
-    enum Result: Sendable {
-        case measured(Reading)
-        case unavailable(String)
-    }
-
-    func supportedBands() -> String? {
-        guard let channels = CWWiFiClient.shared().interface()?.supportedWLANChannels() else { return nil }
-        let bands = Set(channels.map { Int($0.channelBand.rawValue) })
-        let labels = bands.sorted().compactMap { [1: "2.4", 2: "5", 3: "6"][$0] }
-        return labels.isEmpty ? nil : labels.joined(separator: " / ") + " GHz"
-    }
-
-    func read() -> Result {
-        guard let wifi = CWWiFiClient.shared().interface() else { return .unavailable("Wi-Fi を利用できません") }
-        guard wifi.powerOn() else { return .unavailable("Wi-Fi がオフです") }
-        guard wifi.interfaceMode() == .station, let channel = wifi.wlanChannel() else {
-            return .unavailable("自宅の Wi-Fi に接続してください")
-        }
-        let band = [1: "2.4 GHz", 2: "5 GHz", 3: "6 GHz"][Int(channel.channelBand.rawValue)] ?? "Wi-Fi"
-        let label = "\(band)  ·  ch \(channel.channelNumber)"
-        let width = [1: 20, 2: 40, 3: 80, 4: 160][Int(channel.channelWidth.rawValue)]
-        let mode = [1: "a", 2: "b", 3: "g", 4: "n", 5: "ac", 6: "ax", 7: "be"][Int(wifi.activePHYMode().rawValue)]
-        let traffic = Traffic.read(interface: wifi.interfaceName)
-        let link = Link(rate: wifi.transmitRate(), power: wifi.transmitPower(), width: width,
-                        phy: mode.map { "802.11" + $0 }, received: traffic?.received, sent: traffic?.sent)
-        guard let value = Reading(signal: wifi.rssiValue(), noise: wifi.noiseMeasurement(), channel: label, link: link) else {
-            return .unavailable("受信強度を取得できません")
-        }
-        return .measured(value)
-    }
-}
-
 @MainActor @Observable
 final class Monitor {
     private let radio = Radio()
@@ -48,10 +14,46 @@ final class Monitor {
     private(set) var message: String? = "接続を確認中"
     private(set) var input: Input = .live
     private(set) var bands: String?
+    var measureTraffic = false
+    private(set) var cache: BandCache?
+    var field: BandField {
+        guard let reading = current?.reading else { return BandField() }
+        if input == .demo { return .demo(reading, second: demoIndex) }
+        return BandField(reading, cache: cache)
+    }
+
+    // Cache refresh has its own clock. Changing the display cannot reset a trial.
+    func refreshCache(enabled: Bool) async {
+        guard enabled, input == .live, current != nil else { cache = nil; return }
+        guard !paused else { return }
+        while !Task.isCancelled {
+            let snapshot = await radio.cachedBands()
+            guard !Task.isCancelled, input == .live, current != nil, !paused else { return }
+            cache = snapshot
+            do { try await Task.sleep(for: .seconds(10)) }
+            catch { return }
+        }
+    }
     private(set) var variation: Variation?
     private(set) var trial = Trial.ready
+    private(set) var results: [TrialRecord] = []
+    private(set) var cadence = History.Cadence.live
+    var order = TrialOrder.stillWalk
     var paused = false {
-        didSet { if paused && trial.active { trial = .interrupted } }
+        didSet {
+            if paused {
+                history.interrupt()
+                if trial.active { trial = .interrupted }
+            }
+        }
+    }
+
+    func changeCadence(_ next: History.Cadence) {
+        guard input == .live, !trial.active, cadence != next else { return }
+        cadence = next
+        history.setCadence(next)
+        variation = nil
+        generation += 1
     }
 
     func toggleTrial() {
@@ -59,7 +61,9 @@ final class Monitor {
         guard !paused, input == .live, let current else { return }
         trial = .running(start: current.date, elapsed: 0)
     }
-    private var demoIndex = 120
+
+    private let demoLength = 1800
+    private var demoIndex = 0
     private var generation = 0
 
     var current: Sample? { history.samples.last }
@@ -68,50 +72,69 @@ final class Monitor {
         guard input != source else { return }
         generation += 1
         trial = .ready
+        results = []
         input = source
         paused = false
-        demoIndex = 120
-        history = source == .live ? History(cadence: .live) : .demo(until: Date())
+        demoIndex = demoLength
+        history = source == .live ? History(cadence: cadence) : .demo(until: Date(), length: demoLength)
+        cache = nil
         variation = history.variation
         message = source == .live ? "接続を確認中" : nil
     }
 
     func mark() { history.mark() }
 
+    private func record(_ reading: Reading) {
+        let now = Date()
+        history.append(reading, at: now)
+        variation = history.variation
+        guard case let .running(start, _) = trial else { return }
+        trial.advance(in: history)
+        if case let .finished(first, second) = trial {
+            results.insert(TrialRecord(at: start, order: order, cadence: cadence,
+                                       channel: reading.channel, first: first, second: second), at: 0)
+            if results.count > 12 { results.removeLast() }
+        }
+    }
+
     func run() async {
         guard !paused else { return }
         let token = generation
-        if input == .live && bands == nil {
-            bands = await radio.supportedBands()
-        }
+        if input == .live && bands == nil { bands = await radio.supportedBands() }
+        let clock = ContinuousClock()
+        var deadline = clock.now
         do {
             while !Task.isCancelled, token == generation {
                 if input == .live {
-                    let result = await radio.read()
+                    let includeTraffic = measureTraffic
+                    let result = await radio.read(measureTraffic: includeTraffic)
+                    guard includeTraffic == measureTraffic else { continue }
                     guard !Task.isCancelled, token == generation, !paused else { return }
                     switch result {
                     case .measured(let reading):
                         message = nil
-                        history.append(reading, at: Date())
-                        variation = history.variation
-                        trial.advance(in: history)
+                        record(reading)
                     case .unavailable(let reason):
                         message = reason
+                        cache = nil
                         variation = nil
                         if trial.active { trial = .interrupted }
-                        if current != nil { history = History(cadence: .live) }
+                        if current != nil { history = History(cadence: cadence) }
                     }
                 } else {
                     try await Task.sleep(for: .seconds(1))
                     guard !paused, token == generation else { return }
                     demoIndex += 1
-                    history.append(.demo(demoIndex), at: Date())
-                    variation = history.variation
+                    record(.demo(demoIndex))
                     continue
                 }
-                let rate = message == nil ? history.cadence.rawValue : 1
-                try await Task.sleep(for: .milliseconds(1000 / rate))
+                // Absolute deadlines avoid adding the read duration to every period.
+                // Skip missed deadlines after sleep or a slow read instead of bursting.
+                let period = Duration.milliseconds(message == nil ? 1000 / cadence.rawValue : 1000)
+                deadline += period
+                if deadline <= clock.now { deadline = clock.now + period }
+                try await clock.sleep(until: deadline, tolerance: .milliseconds(1))
             }
-        } catch { /* SwiftUI cancels the task on pause, input change or window close. */ }
+        } catch { /* SwiftUI cancels the task on pause, rate change, mode change or close. */ }
     }
 }

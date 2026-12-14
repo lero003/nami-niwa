@@ -88,7 +88,7 @@ private func value(_ signal: Int = -55, _ noise: Int = -95, _ channel: String = 
     h.mark()
     let row = h.csv(isDemo: false).split(separator: "\n").last!
     #expect(row.hasPrefix("live,"))
-    #expect(row.hasSuffix(",ch 1,-53,,,1,,,,,"))
+    #expect(row.hasSuffix(",ch 1,-53,,,1,,,,,,,0,,,,,,,,1"))
     let demo = History.demo(until: start)
     #expect(demo.samples.count == 121)
     #expect(demo.csv(isDemo: true).split(separator: "\n").dropFirst().allSatisfy { $0.hasPrefix("demo,") })

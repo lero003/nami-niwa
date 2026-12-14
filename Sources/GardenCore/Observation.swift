@@ -4,13 +4,15 @@ public struct Reading: Equatable, Sendable {
     public let signal: Int
     public let noise: Int?
     public let channel: String
+    public let band: RadioBand?
     public let link: Link
 
-    public init?(signal: Int, noise: Int, channel: String, link: Link = Link()) {
+    public init?(signal: Int, noise: Int, channel: String, band: RadioBand? = nil, link: Link = Link()) {
         guard (-127 ... -1).contains(signal) else { return nil }
         self.signal = signal
         self.noise = (-127 ... -1).contains(noise) ? noise : nil
         self.channel = channel
+        self.band = band
         self.link = link
     }
 
@@ -22,8 +24,11 @@ public struct Reading: Equatable, Sendable {
         let swell = sin(t * 0.55) * 2 + cos(t * 0.17) * 2
         let signal = -52 + swell - pulse * 8 + sin(t * 1.97)
         let noise = -94 + sin(t * 0.9) + pulse * 13 + 2 * cos(t * 0.37)
-        return Reading(signal: Int(signal.rounded()), noise: Int(noise.rounded()), channel: "2.4 GHz  ·  ch 6",
-                       link: Link(rate: pulse > 0.5 ? 72 : 144, width: 20, phy: "802.11n"))!
+        let index = UInt64(max(second, 0))
+        let counters = Counters(rx: index * 50000, tx: index * 9000, packetsIn: index * 40,
+                                packetsOut: index * 12, errorsIn: index / 9, errorsOut: 0, drops: 0)
+        return Reading(signal: Int(signal.rounded()), noise: Int(noise.rounded()), channel: "2.4 GHz  ·  ch 6", band: .low,
+                       link: Link(rate: pulse > 0.5 ? 72 : 144, width: 20, phy: "802.11n", counters: counters))!
     }
 }
 
@@ -54,6 +59,9 @@ public struct Sample: Sendable, Identifiable {
         sensitivity == .standard ? change : sensitivity.amplitude(for: peak)
     }
 
+    public let cadence: History.Cadence
+    public let interval: Double?
+    public let flow: Flow?
     public let followsGap: Bool
     public var marked = false
 }
@@ -62,28 +70,47 @@ public struct History: Sendable {
     public static let span = 120.0
     public private(set) var samples: [Sample] = []
     private var sequence = 0
+    private var interrupted = false
+    public private(set) var timeline = Timeline()
 
-    public enum Cadence: Int, Sendable {
-        case demo = 1
-        case live = 4
+    public mutating func interrupt() { interrupted = true }
+
+    public mutating func setCadence(_ newValue: Cadence) {
+        guard newValue != cadence else { return }
+        cadence = newValue
+        interrupted = true
     }
 
-    public let cadence: Cadence
-    public var comparisonCount: Int { 10 * cadence.rawValue }
+    public enum Cadence: Int, CaseIterable, Sendable {
+        case slow = 1, live = 4, fast = 10, rapid = 20
+        public static let demo = Self.slow
+        public var seconds: Double { 1 / Double(rawValue) }
+    }
+
+    public private(set) var cadence: Cadence
 
     public init(cadence: Cadence = .demo) { self.cadence = cadence }
 
     public mutating func append(_ reading: Reading, at date: Date) {
-        let delta = samples.last.map { date.timeIntervalSince($0.date) } ?? 0
-        if let previous = samples.last, previous.reading.channel != reading.channel || delta <= 0 {
+        if let previous = samples.last, previous.reading.channel != reading.channel || date <= previous.date {
             samples.removeAll()
+            timeline = Timeline()
+            interrupted = false
         }
-        samples.removeAll { date.timeIntervalSince($0.date) > Self.span }
+        let delta = samples.last.map { date.timeIntervalSince($0.date) } ?? 0
+        let interval = !interrupted && delta > 0 ? delta : nil
+        let gap = interrupted || delta > cadence.seconds * 2.5
+        interrupted = false
+        if let first = samples.first, date.timeIntervalSince(first.date) > Self.span {
+            samples.removeFirst(samples.prefix { date.timeIntervalSince($0.date) > Self.span }.count)
+        }
+        var flow: Flow?
         var signalStep: Int?
         var noiseStep: Int?
         var peak = 0.0
         var change = 0.0
-        if let last = samples.last, delta <= 3 {
+        if let last = samples.last, !gap {
+            flow = reading.link.flow(since: last.reading.link, interval: delta)
             signalStep = abs(last.reading.signal - reading.signal)
             noiseStep = last.reading.noise.flatMap { n in reading.noise.map { abs(n - $0) } }
             let step = Double(max(signalStep ?? 0, noiseStep ?? 0))
@@ -92,36 +119,44 @@ public struct History: Sendable {
             change = min(1, max(strength, last.change * exp(-delta / 2.8)))
         }
         sequence += 1
-        samples.append(Sample(id: sequence, date: date, reading: reading, change: change,
-                              signalStep: signalStep, noiseStep: noiseStep, peak: peak, followsGap: delta > 3))
+        let sample = Sample(id: sequence, date: date, reading: reading, change: change,
+                              signalStep: signalStep, noiseStep: noiseStep, peak: peak,
+                              cadence: cadence, interval: interval, flow: flow, followsGap: gap)
+        samples.append(sample)
+        timeline.record(sample)
     }
 
     public func nearest(to date: Date) -> Sample? {
         let nearest = samples.min {
             abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
         }
-        guard let nearest, abs(nearest.date.timeIntervalSince(date)) <= 1.5 else { return nil }
+        guard let nearest, abs(nearest.date.timeIntervalSince(date)) <= 1.5 * nearest.cadence.seconds else { return nil }
         return nearest
     }
 
     public mutating func mark() {
-        guard !samples.isEmpty else { return }
+        guard let current = samples.last, !current.marked else { return }
         samples[samples.count - 1].marked = true
+        timeline.mark(current.date)
     }
 
     // Evaluate only complete, contiguous windows. The marked sample belongs to neither side.
     public func comparison(at mark: Sample) -> Comparison? {
-        let count = comparisonCount
-        guard mark.marked, let index = samples.firstIndex(where: { $0.id == mark.id && $0.date == mark.date }),
-              index >= count, index + count < samples.count else { return nil }
-        guard !samples[(index - count + 1)...(index + count)].contains(where: \.followsGap) else { return nil }
-        let before = samples[(index - count)..<index]
-        let after = samples[(index + 1)...(index + count)]
+        guard mark.marked, let first = samples.first, let last = samples.last,
+              mark.date.timeIntervalSince(first.date) >= 10, last.date.timeIntervalSince(mark.date) >= 10,
+              let i = samples.firstIndex(where: { $0.id == mark.id && $0.date == mark.date }) else { return nil }
+        let lower = samples[..<i].lastIndex { mark.date.timeIntervalSince($0.date) > 10 }.map { $0 + 1 } ?? 0
+        guard let upper = samples[(i+1)...].lastIndex(where: { $0.date.timeIntervalSince(mark.date) <= 10 }),
+              lower < i, !samples[(lower+1)...upper].contains(where: \.followsGap),
+              mark.date.timeIntervalSince(samples[lower].date) >= 10 - 1.5 * mark.cadence.seconds,
+              samples[upper].date.timeIntervalSince(mark.date) >= 10 - 1.5 * mark.cadence.seconds else { return nil }
+        let before = samples[lower..<i]
+        let after = samples[(i+1)...upper]
         func difference(_ key: (Reading) -> Int?) -> Double? {
             let a = before.compactMap { key($0.reading) }
             let b = after.compactMap { key($0.reading) }
-            guard a.count == count, b.count == count else { return nil }
-            return Double(b.reduce(0, +) - a.reduce(0, +)) / Double(count)
+            guard a.count == before.count, b.count == after.count else { return nil }
+            return Double(b.reduce(0, +)) / Double(b.count) - Double(a.reduce(0, +)) / Double(a.count)
         }
         return Comparison(signal: difference { $0.signal }, noise: difference { $0.noise }, snr: difference { $0.snr })
     }
@@ -132,10 +167,10 @@ public struct History: Sendable {
         public let snr: Double?
     }
 
-    public static func demo(until end: Date) -> Self {
+    public static func demo(until end: Date, length: Int = 120) -> Self {
         var history = Self()
-        for i in 0...120 {
-            history.append(.demo(i), at: end.addingTimeInterval(Double(i - 120)))
+        for i in 0...length {
+            history.append(.demo(i), at: end.addingTimeInterval(Double(i - length)))
         }
         return history
     }
@@ -143,14 +178,11 @@ public struct History: Sendable {
     public func csv(isDemo: Bool) -> String {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var lines = ["source,time_utc,channel,rssi_dBm,noise_dBm,snr_dB,mark,tx_rate_Mbps,tx_power_mW,width_MHz,phy,wifi_bytes_per_s"]
-        var previous: Sample?
+        var lines = ["source,time_utc,channel,rssi_dBm,noise_dBm,snr_dB,mark,tx_rate_Mbps,tx_power_mW,width_MHz,phy,wifi_bytes_per_s,interval_s,gap,rx_Bps,tx_Bps,rx_pps,tx_pps,rx_errors,tx_errors,input_drops,target_Hz"]
         for sample in samples {
             let r = sample.reading
-            let traffic = previous.flatMap { old in
-                r.link.bytesPerSecond(since: old.reading.link, interval: sample.date.timeIntervalSince(old.date))
-            }
-            previous = sample
+            let flow = sample.flow
+            let traffic = flow.map { $0.rx + $0.tx }
             var row = [isDemo ? "demo" : "live", iso.string(from: sample.date), r.channel,
                        String(r.signal), r.noise.map(String.init) ?? "", r.snr.map(String.init) ?? "",
                        sample.marked ? "1" : "0"]
@@ -159,6 +191,15 @@ public struct History: Sendable {
             row.append(r.link.width.map(String.init) ?? "")
             row.append(r.link.phy ?? "")
             row.append(traffic.map { String($0.rounded()) } ?? "")
+            row.append(sample.interval.map { String($0) } ?? "")
+            row.append(sample.followsGap ? "1" : "0")
+            for number in [flow?.rx, flow?.tx, flow?.packetsIn, flow?.packetsOut] {
+                row.append(number.map { String($0) } ?? "")
+            }
+            for number in [flow?.errorsIn, flow?.errorsOut, flow?.drops] {
+                row.append(number.map(String.init) ?? "")
+            }
+            row.append(String(sample.cadence.rawValue))
             lines.append(row.joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -174,10 +215,11 @@ public struct Ripple: Equatable, Sendable {
     public let age: Float
 
     public var vector: SIMD4<Float> { SIMD4(x, depth, amplitude, age) }
+    public var strengthNow: Float { amplitude * exp(-age / 0.65) }
 }
 
 extension History {
-    public func ripples(_ sensitivity: Sensitivity) -> [Ripple] {
+    public func ripples(_ sensitivity: Sensitivity, noiseOnly: Bool = false) -> [Ripple] {
         guard let end = samples.last?.date else { return [] }
         var waves: [Ripple] = []
         for (sample, previous) in zip(samples.reversed(), samples.reversed().dropFirst()) {
@@ -189,7 +231,8 @@ extension History {
                 let depth: Float = (difference > 0 ? 1 : -1) * (0.14 + 0.16 * amplitude)
                 waves.append(Ripple(x: x, depth: depth, amplitude: amplitude, age: Float(age)))
             }
-            launch(sample.reading.signal - previous.reading.signal, at: -0.39)
+            if !noiseOnly { launch(sample.reading.signal - previous.reading.signal, at: -0.39) }
+            if noiseOnly && sample.reading.noise == nil { break }
             if let noise = sample.reading.noise, let oldNoise = previous.reading.noise {
                 launch(noise - oldNoise, at: 0.39)
             }

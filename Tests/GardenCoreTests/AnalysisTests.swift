@@ -5,7 +5,7 @@ import Testing
 private let origin = Date(timeIntervalSince1970: 1_790_000_000)
 private func append(_ history: inout History, _ tick: Int, _ signal: Int, channel: String = "ch 1") {
     let link = Link(rate: 144, power: 45, width: 20, phy: "802.11n",
-                    received: UInt32(tick * 200), sent: UInt32(tick * 50))
+                    counters: totals(UInt64(tick * 200), UInt64(tick * 50)))
     history.append(Reading(signal: signal, noise: -95, channel: channel, link: link)!,
                    at: origin.addingTimeInterval(Double(tick) / 4))
 }
@@ -65,8 +65,8 @@ private func append(_ history: inout History, _ tick: Int, _ signal: Int, channe
 }
 
 @Test func countersAndLinkMetadataHandleMissingValues() {
-    let base = Link(received: 4999, sent: 10)
-    let reset = Link(rate: .nan, power: -1, received: 1, sent: 20)
+    let base = Link(counters: totals(4999, 10))
+    let reset = Link(rate: .nan, power: -1, counters: totals(1, 20))
     #expect(reset.rate == nil)
     #expect(reset.power == nil)
     #expect(reset.bytesPerSecond(since: base, interval: 1) == nil)
@@ -78,4 +78,8 @@ private func append(_ history: inout History, _ tick: Int, _ signal: Int, channe
     let csv = h.csv(isDemo: false)
     #expect(csv.contains("tx_rate_Mbps,tx_power_mW,width_MHz,phy,wifi_bytes_per_s"))
     #expect(csv.contains("144.0,45,20,802.11n,1000.0"))
+}
+
+private func totals(_ rx: UInt64, _ tx: UInt64) -> Counters {
+    Counters(rx: rx, tx: tx, packetsIn: 0, packetsOut: 0, errorsIn: 0, errorsOut: 0, drops: 0)
 }

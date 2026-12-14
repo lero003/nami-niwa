@@ -16,14 +16,11 @@ struct SceneSettings: Equatable {
     // World x, world depth, amplitude, age in seconds at the newest reading.
     var waves: [SIMD4<Float>] = []
     var variation: Float = 0
+    var packets: Float = 0
+    var faultAge: Float?
 
-    func anchor(_ side: Float, in size: CGSize) -> CGPoint {
-        let x = 0.595 * side
-        let z = -x * sin(yaw)
-        let scale = 0.5 / (1 - z * 0.32)
-        return CGPoint(x: size.width * CGFloat(0.5 + x * cos(yaw) * scale),
-                       y: size.height * CGFloat(0.5 + z * sin(pitch) * 1.65 * scale))
-    }
+    var orbit: SIMD4<Float>?
+    var connections: [SIMD4<Float>] = []
 }
 
 @MainActor
@@ -127,18 +124,33 @@ struct ParticleRenderer {
         }
         let count = fronts.count
         if fronts.isEmpty { fronts.append(.zero) }
+        let age = (scene.faultAge ?? 2) + sampleElapsed
+        let extras = scene.packets > 0 || age < 1 ? 2048 : 0
+        let points = scene.connections
+        let aspect = width / max(1, Float(pass.colorAttachments[0].texture?.height ?? 1))
+        // Bound the combined particle count as more cache entries appear.
+        let otherCount = max(0, points.count - 2)
+        let perRecord = min(30_720, 139_200 / max(1, otherCount))
         var params = (
+            SIMD4<Float>(Float(points.count),aspect,Float(perRecord),0),
             SIMD4<Float>(elapsed, scale, 1.65, scene.trails ? 1 : 0),
             SIMD4<Float>(scene.yaw + drift, scene.pitch, energy.x, energy.y),
             SIMD4<Float>(scene.localized ? 0 : energy.z, Float(scene.palette), scene.dim ? 0.13 : 1, scene.zen ? 1 : 0),
-            SIMD4<Float>(Float(count), light, 0, 0)
+            scene.orbit ?? SIMD4<Float>(0, 0, 0, -1),
+            SIMD4<Float>(Float(count), light, scene.packets, age)
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&params, length: MemoryLayout.size(ofValue: params), index: 0)
         fronts.withUnsafeBytes { data in
             encoder.setVertexBytes(data.baseAddress!, length: data.count, index: 1)
         }
-        encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: 178200 + count * 1024)
+        (points.isEmpty ? [SIMD4<Float>.zero] : points).withUnsafeBytes { data in
+            encoder.setVertexBytes(data.baseAddress!, length: data.count, index: 2)
+        }
+        let vertices = points.count >= 2
+            ? points.count * 2304 + 46080 + otherCount * perRecord + 4800
+            : 178200 + (scene.orbit == nil ? count * 1024 : 0) + extras
+        encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: vertices)
         encoder.endEncoding()
     }
 }

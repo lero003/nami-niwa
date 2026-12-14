@@ -6,6 +6,7 @@ struct Dashboard: View {
     let monitor: Monitor
     @State private var error: String?
     @State private var cursor: Date?
+    @State private var showTimeline = false
     @State private var showMarks = false
 
     private var status: String {
@@ -34,7 +35,12 @@ struct Dashboard: View {
                     Text(sample.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(1)))
                         .monospacedDigit()
                 }
-                Text("直近 2 分").foregroundStyle(.secondary)
+                Button("30 分履歴", systemImage: "clock.arrow.circlepath") { showTimeline.toggle() }
+                    .disabled(monitor.current == nil)
+                    .popover(isPresented: $showTimeline) {
+                        TimelinePanel(monitor: monitor) { export(long: true) }
+                    }
+                    .help("直近 2 分のグラフから、30 分の履歴を開く")
                 Divider().frame(height: 15).padding(.horizontal, 4)
                 Button("印を付ける", systemImage: "bookmark") { monitor.mark() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
@@ -71,13 +77,14 @@ struct Dashboard: View {
         } message: { Text(error ?? "") }
     }
 
-    private func export() {
+    private func export(long: Bool = false) {
         cursor = nil
         let demo = monitor.input == .demo
-        let snapshot = monitor.history.csv(isDemo: demo)
+        let snapshot = long ? monitor.history.timeline.csv(isDemo: demo) : monitor.history.csv(isDemo: demo)
+        if long { showTimeline = false }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = demo ? "波庭-demo.csv" : "波庭.csv"
+        panel.nameFieldStringValue = "波庭" + (demo ? "-demo" : "") + (long ? "-30min" : "") + ".csv"
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
             do { try snapshot.write(to: url, atomically: true, encoding: .utf8) }
@@ -186,7 +193,7 @@ private struct Comparisons: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("印の前後を比較").font(.headline)
-            Text("印の前後 \(history.comparisonCount) 回ずつの平均を比べ、後から前を引いた差を dB で表示します。")
+            Text("印の前後 10 秒ずつの平均を比べ、後から前を引いた差を dB で表示します。")
             let marks = history.samples.filter(\.marked)
             if marks.isEmpty {
                 Text("家電を使うタイミングで「印を付ける」を押すと、ここに結果が並びます。")
@@ -211,7 +218,7 @@ private struct Comparisons: View {
                         }
                     }.monospacedDigit()
                 }.frame(height: min(CGFloat(marks.count + 1) * 30, 190))
-                Text("前後の測定が足りない場合や中断がある場合は「—」で表示します。印は 2 分間残ります。")
+                Text("前後の測定が足りない場合や中断がある場合は「—」で表示します。印の位置は 30 分履歴でも確認できます。")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }.padding(20).frame(width: 354)

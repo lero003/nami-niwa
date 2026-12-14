@@ -1,33 +1,8 @@
 import Foundation
 
-public struct Link: Equatable, Sendable {
-    public let rate: Double?
-    public let power: Int?
-    public let width: Int?
-    public let phy: String?
-    public let received: UInt32?
-    public let sent: UInt32?
-
-    public init(rate: Double = 0, power: Int = 0, width: Int? = nil, phy: String? = nil,
-                received: UInt32? = nil, sent: UInt32? = nil) {
-        self.rate = rate.isFinite && rate > 0 ? rate : nil
-        self.power = power > 0 ? power : nil
-        self.width = width
-        self.phy = phy
-        self.received = received
-        self.sent = sent
-    }
-
-    public func bytesPerSecond(since prior: Link, interval: Double) -> Double? {
-        // The 32-bit interface counters can wrap or reset. Skip that interval.
-        guard interval > 0, interval <= 3,
-              let received, let sent, let oldIn = prior.received, let oldOut = prior.sent,
-              received >= oldIn, sent >= oldOut else { return nil }
-        return (Double(received - oldIn) + Double(sent - oldOut)) / interval
-    }
-}
-
 public struct SignalStats: Equatable, Sendable {
+    public let median, mad: Double
+    public let transitions: Int
     public let mean: Double
     public let deviation: Double
     public let range: Int
@@ -38,6 +13,14 @@ public struct SignalStats: Equatable, Sendable {
     init?(_ rows: ArraySlice<Sample>) {
         guard let first = rows.first, rows.count >= 2 else { return nil }
         let values = rows.map { $0.reading.signal }
+        func middle(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            return (sorted[(sorted.count-1)/2] + sorted[sorted.count/2]) / 2
+        }
+        let mid = middle(values.map(Double.init))
+        median = mid
+        mad = middle(values.map { abs(Double($0) - mid) })
+        transitions = zip(values, values.dropFirst()).filter { $0.0 != $0.1 }.count
         let center = Double(values.reduce(0, +)) / Double(values.count)
         mean = center
         deviation = sqrt(values.reduce(0.0) { sum, x in
@@ -72,7 +55,10 @@ public struct Variation: Equatable, Sendable {
     public var glow: Float {
         let excess = max(0, recent.deviation - reference.deviation)
         let drift = max(0, abs(shift) - max(0.5, reference.deviation))
-        return Float(1 - exp(-excess - 0.45 * drift))
+        // A single one-bin excursion should not light up the whole field.
+        // Keep the instantaneous ripple independent of this slow response.
+        let sustained = recent.range <= 1 && recent.transitions <= 2 ? 0.25 : 1.0
+        return Float(1 - exp(-excess * sustained - 0.45 * drift))
     }
 }
 
@@ -87,7 +73,7 @@ extension History {
               slice.count >= Int(seconds * Double(cadence.rawValue) * 0.7) else { return nil }
         var previous = samples[first]
         for row in slice {
-            guard row.date.timeIntervalSince(previous.date) <= tolerance else { return nil }
+            guard !row.followsGap, row.date.timeIntervalSince(previous.date) <= tolerance else { return nil }
             previous = row
         }
         return SignalStats(slice)

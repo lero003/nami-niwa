@@ -4,27 +4,22 @@ import SwiftUI
 struct Header: View {
     let monitor: Monitor
     @Binding var palette: Int
-    @Binding var trails: Bool
+    @Binding var style: ParticleStyle
     @Binding var sensitivity: Sensitivity
     @Binding var localized: Bool
     let reset: () -> Void
     let zen: () -> Void
     @State private var showInfo = false
-    @State private var showLab = false
+    @AppStorage("includeCachedBands") private var expanded = true
     @State private var showStyle = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 9) {
             WaveMark().frame(width: 38, height: 30)
             Text("波庭").font(.system(size: 24, weight: .medium, design: .serif)).tracking(4)
             Text("NAMINIWA").font(.system(size: 10, weight: .medium)).tracking(2.4)
                 .foregroundStyle(.white.opacity(0.65))
             Spacer()
-            Button("実験", systemImage: "waveform.path.ecg") { showLab.toggle() }
-                .buttonStyle(.plain)
-                .foregroundStyle(monitor.trial.active ? Color.mint : .white)
-                .help("電波の実験室")
-                .popover(isPresented: $showLab) { Lab(monitor: monitor) }
             tool(monitor.paused ? "play.fill" : "pause.fill", monitor.paused ? "再開" : "一時停止") {
                 monitor.paused.toggle()
             }
@@ -42,29 +37,32 @@ struct Header: View {
                              : sensitivity == .high ? "1 dB の変化から粒子が反応します。"
                              : "1 dB の揺れも大きく光ります。")
                             .font(.callout)
-                        ResponseMeter(history: monitor.history, sensitivity: sensitivity)
+                        ResponseMeter(history: monitor.history, sensitivity: sensitivity, noiseOnly: style == .links)
                         Divider()
                         Picker("揺れ", selection: $localized) {
                             Text("局所").tag(true)
                             Text("全体").tag(false)
                         }.pickerStyle(.segmented)
                         if localized {
-                            Text("受信はルーター側、ノイズは Mac 側。上昇は手前、低下は奥。位置と広がりは演出です。")
+                            Text(style == .links ? "Mac で受けたノイズが変わると、波の途中に揺れが広がります。" : "受信やノイズが変わると、光の中に波が走ります。")
                                 .font(.callout).fixedSize(horizontal: false, vertical: true)
                         }
-                        Picker("粒子", selection: $trails) {
-                            Text("波紋").tag(false)
-                            Text("光跡").tag(true)
+                        Picker("粒子", selection: $style) {
+                            ForEach(ParticleStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }.pickerStyle(.segmented)
-                        Picker("配色", selection: $palette) {
-                            Text("薄明").tag(0)
-                            Text("深海").tag(1)
-                            Text("花霞").tag(2)
-                        }.pickerStyle(.segmented)
+                        if style == .orbit || style == .links {
+                            BandKey(style: style)
+                        } else {
+                            Picker("配色", selection: $palette) {
+                                Text("薄明").tag(0)
+                                Text("深海").tag(1)
+                                Text("花霞").tag(2)
+                            }.pickerStyle(.segmented)
+                        }
                         Divider()
                         Text("画面をドラッグすると視点が動きます。").font(.callout)
                         Button("視点を戻す", action: reset)
-                    }.padding(20).frame(width: 334)
+                    }.padding(20).frame(width: 368)
                 }
             tool("info.circle", "波庭の見方") { showInfo.toggle() }
                 .popover(isPresented: $showInfo) { Guide() }
@@ -72,24 +70,25 @@ struct Header: View {
                 .keyboardShortcut("f", modifiers: .command)
         }
         .overlay {
-            HStack(spacing: 2) {
-                ForEach(Input.allCases, id: \.self) { mode in
-                    Button {
-                        monitor.select(mode)
-                    } label: {
-                        Text(mode.rawValue)
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(width: 65, height: 28)
-                            .background(.white.opacity(monitor.input == mode ? 0.16 : 0), in: Capsule())
-                            .foregroundStyle(.white.opacity(monitor.input == mode ? 1 : 0.65))
-                            .contentShape(Capsule())
+            if style == .links || style == .orbit {
+                HStack(spacing: 2) {
+                    ForEach([false,true], id: \.self) { all in
+                        Button {
+                            expanded = all
+                        } label: {
+                            Text(all ? "周辺も表示" : "ルーターのみ")
+                                .font(.system(size: 12, weight: .medium))
+                                .frame(width: 106, height: 30)
+                                .foregroundStyle(expanded == all ? .white : .white.opacity(0.65))
+                                .background(.white.opacity(expanded == all ? 0.16 : 0), in: Capsule())
+                                .contentShape(Capsule())
+                        }.buttonStyle(.plain)
+                        .accessibilityAddTraits(expanded == all ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(monitor.input == mode ? .isSelected : [])
                 }
+                .padding(3).background(.white.opacity(0.06), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.13), lineWidth: 0.8))
             }
-            .padding(3).background(.white.opacity(0.06), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.13), lineWidth: 0.8))
         }
         .padding(.horizontal, 32).padding(.vertical, 18)
     }
@@ -125,14 +124,13 @@ private struct WaveMark: View {
 private struct Guide: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("波庭の見方").font(.title2.bold())
-            Text("実測では、この Mac が接続している Wi-Fi の受信強度とノイズを約 0.25 秒ごとに読みます。感度は粒子の反応を調整します。デモは合成データです。")
-            Text("波紋では信号が強いほど光が明るく、ノイズが高いほど粒が散ります。急な変化で波が膨らみます。光跡ではノイズと変化が尾の広がりになります。")
-            Text("「局所」では受信強度とノイズの変化が別々の場所から広がります。大きな差ほど波が高く、遠くまで届きます。方角、距離、生き物の動きや干渉の原因は特定できません。")
+            Text("電波を感じて、光の揺れを眺める。").font(.title3.bold())
+            Text("「つながり」の白い点がこの Mac、青緑の点が接続先です。受信の強さが光に映り、Mac で受けたノイズが変わると、点と点の間に波が立ちます。")
+            Text("「周辺も表示」で、macOS に残る Wi-Fi の記録が 1 件ずつ小さな光になります。古い記録や接続先を含むことがあります。端末の台数や通信相手を示すものではありません。")
+            Text("周辺の光の色や配置は演出です。Mac だけでは途中の干渉やその原因は分かりません。")
             Divider()
-            Text("家電を使うときに印を付け、「印を比較」で前後の平均値を比べてみましょう。SNR は信号とノイズの差です。")
-            Text("ドラッグで視点を変更。ダブルクリックで観賞を切り替え、Esc で戻ります。")
-            Text("直近 2 分をメモリに保持し、CSV 保存時だけ書き出します。実測とデモの切り替え、切断、チャンネル変更で履歴がリセットされます。")
+            Text("ドラッグで視点を変え、ダブルクリックで全画面へ。Esc で戻ります。右上のスライダーから星環や光跡にも切り替えられます。")
+            Text("数値や比較は右下の「データ」から。デモは合成です。実測とデモを切り替えると観測履歴がリセットされます。")
                 .foregroundStyle(.secondary)
         }
         .font(.body).lineSpacing(3).padding(22).frame(width: 365)
@@ -142,18 +140,19 @@ private struct Guide: View {
 private struct ResponseMeter: View {
     let history: History
     let sensitivity: Sensitivity
+    let noiseOnly: Bool
 
     var body: some View {
         let end = history.samples.last?.date ?? .distantPast
-        let recent = history.samples.reversed().prefix { end.timeIntervalSince($0.date) < 1 }
+        let recent = history.samples.reversed().prefix { !$0.followsGap && end.timeIntervalSince($0.date) < 1 }
         let signal = recent.compactMap(\.signalStep).max()
         let noise = recent.compactMap(\.noiseStep).max()
-        let response = history.samples.last?.response(sensitivity) ?? 0
+        let response = noiseOnly ? Double(history.ripples(sensitivity, noiseOnly: true).first?.strengthNow ?? 0) : history.samples.last?.response(sensitivity) ?? 0
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("直近 1 秒")
+                Text(noiseOnly ? "直近 1 秒の変化" : "直近 1 秒")
                 Spacer()
-                Text("受信 \(signal.map(String.init) ?? "—") dB")
+                if !noiseOnly { Text("受信 \(signal.map(String.init) ?? "—") dB") }
                 Text("ノイズ \(noise.map(String.init) ?? "—") dB")
             }.font(.caption).monospacedDigit()
             ProgressView(value: response)
