@@ -87,7 +87,7 @@ public struct SiteTrace: Equatable, Sendable {
                   let signal = Int(fields[rssi]), (-127 ... -1).contains(signal),
                   fields[noise].isEmpty || (-127 ... -1).contains(Int(fields[noise]) ?? 0),
                   ["0","1"].contains(fields[mark]), ["0","1"].contains(fields[gap]),
-                  let hz = Int(fields[rate]), History.Cadence(rawValue: hz) != nil else {
+                  let hz = Int(fields[rate]), let cadence = History.Cadence(rawValue: hz) else {
                 throw SiteError.invalid(index + 2)
             }
             let isDemo = fields[source] == "demo"
@@ -101,7 +101,7 @@ public struct SiteTrace: Equatable, Sendable {
                 let delta = ms - previous.ms
                 guard delta > 0 else { throw SiteError.unordered }
                 guard ms - rows[0].ms <= 120_001 else { throw SiteError.tooLarge }
-                interrupted = interrupted || previous.hz != hz || delta > 1500/hz
+                interrupted = interrupted || previous.hz != hz || Double(delta) / 1000 > cadence.gapThreshold
                 if !interrupted { intervals.append(delta) }
             }
             rows.append(Row(ms: ms, signal: signal, noise: Int(fields[noise]), hz: hz,

@@ -85,8 +85,8 @@ struct BandDetails: View {
                     }
                 }
             }.frame(maxWidth: .infinity)
-            if includeCachedBands && monitor.cache?.values.isEmpty != false {
-                Text("利用できる周辺記録がありません。接続中の帯域だけを表示します。")
+            if includeCachedBands && monitor.cacheStatus != .available {
+                Text(monitor.cacheStatus.rawValue + "。周辺記録は「つながり」「星環」で利用できます。")
             }
             Text("つながりは受信の強い順に最大 24 件、星環は帯域ごとの最大値を使います。記録には接続先も含まれる場合があります。")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)

@@ -7,6 +7,7 @@ let package = Package(
     targets: [
         .target(name: "GardenCore"),
         .executableTarget(name: "NamiNiwa", dependencies: ["GardenCore"]),
-        .testTarget(name: "GardenCoreTests", dependencies: ["GardenCore"])
+        .testTarget(name: "GardenCoreTests", dependencies: ["GardenCore"]),
+        .testTarget(name: "NamiNiwaTests", dependencies: ["NamiNiwa", "GardenCore"])
     ]
 )

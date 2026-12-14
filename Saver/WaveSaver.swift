@@ -8,16 +8,28 @@ final class WaveSaver: ScreenSaverView {
 
     override init?(frame: NSRect, isPreview: Bool) {
         super.init(frame: frame, isPreview: isPreview)
-        animationTimeInterval = 1.0 / (isPreview ? 15.0 : 30.0)
         let view = GardenView(frame: bounds, device: MTLCreateSystemDefaultDevice())
         guard view.failure == nil else { return nil }
         view.autoresizingMask = [.width, .height]
-        view.scene = SceneSettings(trails: true, zen: true)
         view.isPaused = true // ScreenSaverView owns the frame timer.
         addSubview(view)
         garden = view
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(updateMotion),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        updateMotion()
     }
 
     required init?(coder: NSCoder) { nil }
-    override func animateOneFrame() { garden?.draw() }
+    @objc private func updateMotion() {
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        animationTimeInterval = reduced ? 1 : 1.0 / (isPreview ? 15.0 : 30.0)
+        garden?.scene = SceneSettings(trails: true, zen: true, reduced: reduced).display
+        garden?.isPaused = true
+        garden?.needsDisplay = true
+    }
+
+    override func animateOneFrame() {
+        guard garden?.scene.reduced != true else { return }
+        garden?.draw()
+    }
 }

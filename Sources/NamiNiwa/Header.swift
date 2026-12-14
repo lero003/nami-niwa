@@ -11,6 +11,7 @@ struct Header: View {
     let zen: () -> Void
     @State private var showInfo = false
     @AppStorage("includeCachedBands") private var expanded = true
+    @AppStorage("lowPower") private var lowPower = false
     @State private var showStyle = false
 
     var body: some View {
@@ -60,7 +61,7 @@ struct Header: View {
                             }.pickerStyle(.segmented)
                         }
                         Divider()
-                        Text("画面をドラッグすると視点が動きます。").font(.callout)
+                        Toggle("省電力描画（15 fps）", isOn: $lowPower)
                         Button("視点を戻す", action: reset)
                     }.padding(20).frame(width: 368)
                 }
@@ -147,7 +148,7 @@ private struct ResponseMeter: View {
         let recent = history.samples.reversed().prefix { !$0.followsGap && end.timeIntervalSince($0.date) < 1 }
         let signal = recent.compactMap(\.signalStep).max()
         let noise = recent.compactMap(\.noiseStep).max()
-        let response = noiseOnly ? Double(history.ripples(sensitivity, noiseOnly: true).first?.strengthNow ?? 0) : history.samples.last?.response(sensitivity) ?? 0
+        let response = noiseOnly ? Double(history.noiseResponse(sensitivity)) : history.samples.last?.response(sensitivity) ?? 0
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(noiseOnly ? "直近 1 秒の変化" : "直近 1 秒")

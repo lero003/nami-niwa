@@ -51,7 +51,7 @@ Dot connectionDot(uint vid, constant Params& p, constant float4* fronts,
         if (slot > 1u) {
             r *= 0.41;
             size *= j < 3u ? 0.56 : 0.80;
-            light *= j < 3u ? 0.84 : 0.50;
+            light *= j < 3u ? 0.84*smoothstep(0.0,0.5,node.w) : 0.50;
         }
         pos = node.xy + offset*r*float2(1,aspect)*(slot==0u ? 1.30 : 1.0);
     } else if (vid < end) {
@@ -66,7 +66,7 @@ Dot connectionDot(uint vid, constant Params& p, constant float4* fronts,
         float2 normal = normalize(float2(-axis.y,axis.x));
         float seed = float(lane)*1.91;
         float motion = main ? p.energy.x : 0.0;
-        float noise = main ? p.camera.w : max(0.0,node.z);
+        float noise = main ? (p.links.w > 0 ? p.camera.w : 0.24) : (node.z >= 0 ? node.z : 0.24);
         float t = time*(main ? 0.77 : 0.54);
         float strand = float(j%13u)/12.0;
         float u = fract(a + time*(0.038 + 0.009*strand));

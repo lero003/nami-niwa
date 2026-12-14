@@ -8,6 +8,7 @@ public struct SignalStats: Equatable, Sendable {
     public let range: Int
     public let rate: Double?
     public let traffic: Double?
+    public let trafficCoverage: Double
     public let count: Int
 
     init?(_ rows: ArraySlice<Sample>) {
@@ -43,6 +44,8 @@ public struct SignalStats: Equatable, Sendable {
             previous = row
         }
         traffic = duration > 0 ? bytes / duration : nil
+        let span = previous.date.timeIntervalSince(first.date)
+        trafficCoverage = span > 0 ? min(1, duration/span) : 0
     }
 }
 
@@ -68,7 +71,7 @@ extension History {
         guard let last = samples.lastIndex(where: { $0.date <= end }),
               let first = samples[..<last].lastIndex(where: { $0.date <= start }) else { return nil }
         let slice = samples[(first + 1)...last]
-        let tolerance = 2.5 / Double(cadence.rawValue)
+        let tolerance = cadence.gapThreshold
         guard end.timeIntervalSince(samples[last].date) <= tolerance,
               slice.count >= Int(seconds * Double(cadence.rawValue) * 0.7) else { return nil }
         var previous = samples[first]
@@ -80,7 +83,7 @@ extension History {
     }
 
     public var variation: Variation? {
-        guard let end = samples.last?.date,
+        guard !interrupted, let end = samples.last?.date,
               let recent = window(ending: end, seconds: 2),
               let reference = window(ending: end.addingTimeInterval(-2), seconds: 20) else { return nil }
         return Variation(recent: recent, reference: reference)

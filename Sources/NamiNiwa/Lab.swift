@@ -100,12 +100,12 @@ struct Lab: View {
                     stats("MAD", text(v.recent.mad, "dB"), text(v.reference.mad, "dB"))
                     stats("変化回数", "\(v.recent.transitions) 回", "\(v.reference.transitions) 回")
                 }.frame(maxWidth: .infinity)
-                pair("平均の差", text(v.shift, "dB", 2), "直近の送受信", text(v.recent.traffic.map { $0/1000 }, "kB/s"))
+                pair("平均の差", text(v.shift, "dB", 2), "直近の送受信", trafficLabel(v.recent))
             } else {
                 note("連続した約 22 秒分の測定を待っています。頻度変更や中断後は新しい区間で計算します。")
             }
             Toggle("受信の揺れで照らす（星環・波紋・光跡）", isOn: $adaptiveLight)
-            note("MAD は中央値からのずれの中央値です。回数は区間内で値が変わった回数です。OS が同じ値を返しても欠測には数えません。")
+            note("送受信の括弧内は集計できた時間の割合です。MAD は中央値からのずれの中央値です。回数は区間内で値が変わった回数です。OS が同じ値を返しても欠測には数えません。")
         }
     }
 
@@ -158,7 +158,7 @@ struct Lab: View {
             }
             Spacer()
             Button(monitor.trial.active ? "中止" : "24 秒の実験を開始") { monitor.toggleTrial() }
-                .disabled(!monitor.trial.active && (monitor.input == .demo || monitor.paused || monitor.current == nil))
+                .disabled(!monitor.trial.active && (monitor.input == .demo || monitor.paused || monitor.history.interrupted || monitor.current == nil))
         }
         if monitor.trial == .interrupted { note("測定が途切れたため、この試行は集計から外しました。") }
         if monitor.input == .demo { note("実測に切り替えると試せます。") }
@@ -198,12 +198,17 @@ struct Lab: View {
         note("揺れは受信強度の標準偏差です。静止・歩行は実験の指示です。順序を変えて繰り返し、通信量が違う場合や、両区間で静止した場合とも比べてください。")
     }
 
+    private func trafficLabel(_ stats: SignalStats) -> String {
+        guard let speed = stats.traffic else { return "—" }
+        return text(speed/1000, "kB/s") + " (" + stats.trafficCoverage.formatted(.percent.precision(.fractionLength(0))) + ")"
+    }
+
     private func result(_ name: String, _ stats: SignalStats) -> some View {
         GridRow {
             Text(name)
             Text(text(stats.deviation, "dB", 2))
             Text(text(stats.mean, "dBm"))
-            Text(text(stats.traffic.map { $0/1000 }, "kB/s"))
+            Text(trafficLabel(stats)).help("括弧内は通信量を集計できた時間の割合です。")
         }
     }
 }

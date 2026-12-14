@@ -43,7 +43,7 @@ public struct Timing: Sendable {
 extension History {
     // Use actual elapsed time, never count repeated integer reports as new changes.
     public var timing: Timing? {
-        guard let last = samples.last else { return nil }
+        guard !interrupted, let last = samples.last else { return nil }
         var n = 0, changes = 0
         var duration = 0.0, unchanged = 0.0
         var sameRun = true
@@ -52,7 +52,7 @@ extension History {
                   last.date.timeIntervalSince(sample.date) < 10 else { break }
             let remaining = 10 - last.date.timeIntervalSince(sample.date)
             n += 1
-            duration += sample.followsGap ? min(dt, remaining) : dt
+            duration += min(dt, remaining)
             if sample.followsGap { sameRun = false }
             if let step = sample.signalStep, step > 0 {
                 changes += 1

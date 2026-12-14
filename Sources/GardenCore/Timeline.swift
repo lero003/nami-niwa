@@ -26,6 +26,12 @@ public struct Second: Identifiable, Sendable {
     public private(set) var followsGap = false
 
     mutating func record(_ sample: Sample) {
+        // Never average measurements across a break within one second. Keep timed marks.
+        if sample.followsGap {
+            signal = Summary()
+            noise = Summary()
+            snr = Summary()
+        }
         signal.record(sample.reading.signal)
         noise.record(sample.reading.noise)
         snr.record(sample.reading.snr)
@@ -39,6 +45,11 @@ public struct Timeline: Sendable {
     public static let span = 1800
     public private(set) var seconds: [Second] = []
     public var marks: [Date] { seconds.flatMap(\.marks) }
+
+    public var fiveMinutesAgo: Int? {
+        guard let start = seconds.first?.id, let end = seconds.last?.id, end - start >= 300 else { return nil }
+        return end - 300
+    }
 
     mutating func record(_ sample: Sample) {
         let id = Int(floor(sample.date.timeIntervalSince1970))

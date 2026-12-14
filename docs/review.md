@@ -7,6 +7,7 @@
 | 処理 | 主なファイル | 確認するところ |
 | --- | --- | --- |
 | つながり | [Connections.swift](../Sources/GardenCore/Connections.swift)・[ConnectionShader.swift](../Sources/NamiNiwa/Light/ConnectionShader.swift)・[ConnectionLabels.swift](../Sources/NamiNiwa/ConnectionLabels.swift) | 接続先と周辺記録の区別、ノイズの変化と光の関係、匿名の記録が端末と誤解されないか、視点を動かしたときの位置とラベル |
+| 操作と接続変更 | [ViewingMode.swift](../Sources/NamiNiwa/ViewingMode.swift)・[LinkEvents.swift](../Sources/NamiNiwa/LinkEvents.swift)・[アプリのテスト](../Tests/NamiNiwaTests) | 全画面遷移、シート、接続変更の通知が得られない場合の挙動 |
 | 読み取り | [Radio.swift](../Sources/NamiNiwa/Radio.swift)・[Monitor.swift](../Sources/NamiNiwa/Monitor.swift)・[Traffic.swift](../Sources/NamiNiwa/Traffic.swift) | 接続中の Wi-Fi の値、64 ビットカウンター、欠測、デモとの切り替え |
 | 星環 | [BandField.swift](../Sources/GardenCore/BandField.swift)・[BandLegend.swift](../Sources/NamiNiwa/BandLegend.swift) | 周辺記録と接続中の値の区別、未観測帯域の除外、識別子を読まないこと |
 | 時系列と比較 | [Observation.swift](../Sources/GardenCore/Observation.swift)・[Analysis.swift](../Sources/GardenCore/Analysis.swift) | 直近 2 分の履歴、印の前後比較、時間窓、24 秒の実験 |

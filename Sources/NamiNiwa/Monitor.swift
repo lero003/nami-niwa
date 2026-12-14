@@ -15,7 +15,33 @@ final class Monitor {
     private(set) var input: Input = .live
     private(set) var bands: String?
     var measureTraffic = false
+    enum CacheStatus: String {
+        case off = "周辺記録は停止中"
+        case loading = "周辺記録を確認中"
+        case failed = "周辺記録を取得できません"
+        case empty = "周辺記録なし"
+        case available = "周辺記録"
+    }
+    private(set) var cacheStatus = CacheStatus.off
     private(set) var cache: BandCache?
+    private(set) var segment = 0
+    private var resetOnResume = false
+
+    func connectionChanged() {
+        guard input == .live else { return }
+        if paused {
+            resetOnResume = true
+            return
+        }
+        segment += 1
+        cache = nil
+        cacheStatus = .off
+        history = History(cadence: cadence)
+        variation = nil
+        if trial.active { trial = .interrupted }
+        message = "接続を確認中"
+    }
+
     var field: BandField {
         guard let reading = current?.reading else { return BandField() }
         if input == .demo { return .demo(reading, second: demoIndex) }
@@ -24,12 +50,20 @@ final class Monitor {
 
     // Cache refresh has its own clock. Changing the display cannot reset a trial.
     func refreshCache(enabled: Bool) async {
-        guard enabled, input == .live, current != nil else { cache = nil; return }
+        guard !Task.isCancelled else { return }
+        guard enabled, input == .live, current != nil else {
+            cache = nil
+            cacheStatus = .off
+            return
+        }
         guard !paused else { return }
+        let token = segment
+        if cache == nil { cacheStatus = .loading }
         while !Task.isCancelled {
             let snapshot = await radio.cachedBands()
-            guard !Task.isCancelled, input == .live, current != nil, !paused else { return }
+            guard !Task.isCancelled, token == segment, input == .live, current != nil, !paused else { return }
             cache = snapshot
+            cacheStatus = snapshot.map { $0.values.isEmpty ? .empty : .available } ?? .failed
             do { try await Task.sleep(for: .seconds(10)) }
             catch { return }
         }
@@ -43,7 +77,11 @@ final class Monitor {
         didSet {
             if paused {
                 history.interrupt()
+                variation = nil
                 if trial.active { trial = .interrupted }
+            } else if resetOnResume {
+                resetOnResume = false
+                connectionChanged()
             }
         }
     }
@@ -58,8 +96,8 @@ final class Monitor {
 
     func toggleTrial() {
         if trial.active { trial = .ready; return }
-        guard !paused, input == .live, let current else { return }
-        trial = .running(start: current.date, elapsed: 0)
+        guard !paused, input == .live, current != nil, !history.interrupted else { return }
+        trial = .running(start: Date(), elapsed: 0)
     }
 
     private let demoLength = 1800
@@ -73,6 +111,8 @@ final class Monitor {
         generation += 1
         trial = .ready
         results = []
+        segment += 1
+        resetOnResume = false
         input = source
         paused = false
         demoIndex = demoLength
@@ -84,8 +124,13 @@ final class Monitor {
 
     func mark() { history.mark() }
 
-    private func record(_ reading: Reading) {
-        let now = Date()
+    func record(_ reading: Reading, at now: Date = Date()) {
+        if let current, current.reading.channel != reading.channel {
+            segment += 1
+            cache = nil
+            cacheStatus = .off
+            if trial.active { trial = .interrupted }
+        }
         history.append(reading, at: now)
         variation = history.variation
         guard case let .running(start, _) = trial else { return }
@@ -106,9 +151,10 @@ final class Monitor {
         do {
             while !Task.isCancelled, token == generation {
                 if input == .live {
+                    let observedSegment = segment
                     let includeTraffic = measureTraffic
                     let result = await radio.read(measureTraffic: includeTraffic)
-                    guard includeTraffic == measureTraffic else { continue }
+                    guard observedSegment == segment, includeTraffic == measureTraffic else { continue }
                     guard !Task.isCancelled, token == generation, !paused else { return }
                     switch result {
                     case .measured(let reading):
@@ -119,7 +165,10 @@ final class Monitor {
                         cache = nil
                         variation = nil
                         if trial.active { trial = .interrupted }
-                        if current != nil { history = History(cadence: cadence) }
+                        if current != nil {
+                            segment += 1
+                            history = History(cadence: cadence)
+                        }
                     }
                 } else {
                     try await Task.sleep(for: .seconds(1))

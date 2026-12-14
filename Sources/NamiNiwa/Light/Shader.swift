@@ -4,7 +4,7 @@ let gardenShader = #"""
 using namespace metal;
 
 struct Params {
-    float4 links; // diagram point count, aspect ratio, particles per cache entry
+    float4 links; // diagram point count, aspect ratio, particles per cache entry, noise valid
     float4 clock; // elapsed seconds, pixel scale, vertical fit, light-trail mode
     float4 camera; // yaw, pitch, signal, noise
     float4 energy; // change, palette, visibility, zen
@@ -65,7 +65,7 @@ Dot orbitDot(uint id, constant Params& p, constant float4* fronts) {
     if (weight <= 0.0) return Dot{float4(2,2,0,1),1.0,float3(0)};
     bool active = p.bands.w == float(band+1u);
     float variation = active ? p.waves.y : 0.0;
-    float noise = active ? p.camera.w : 0.0;
+    float noise = active ? (p.links.w > 0 ? p.camera.w : 0.24) : 0.0;
     float change = active ? p.energy.x : 0.0;
     bool halo = id >= 143200u;
     if (halo) id = (id - 143200u)*4u + 1u;
@@ -140,7 +140,7 @@ vertex Dot garden(uint id [[vertex_id]], constant Params& p [[buffer(0)]],
     if (p.links.x >= 2) return connectionDot(id,p,fronts,points);
     float t = p.clock.x;
     float strength = p.camera.z;
-    float noise = p.camera.w;
+    float noise = p.links.w > 0 ? p.camera.w : 0.24;
     float change = p.energy.x;
     uint count = uint(p.waves.x);
     bool orbit = p.bands.w >= 0;

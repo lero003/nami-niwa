@@ -16,6 +16,8 @@ public struct Reading: Equatable, Sendable {
         self.link = link
     }
 
+    public var noiseWeight: Float? { noise.map { min(1, max(0, Float($0 + 100) / 30)) } }
+
     public var snr: Int? { noise.map { signal - $0 } }
 
     public static func demo(_ second: Int) -> Self {
@@ -70,7 +72,7 @@ public struct History: Sendable {
     public static let span = 120.0
     public private(set) var samples: [Sample] = []
     private var sequence = 0
-    private var interrupted = false
+    public private(set) var interrupted = false
     public private(set) var timeline = Timeline()
 
     public mutating func interrupt() { interrupted = true }
@@ -84,6 +86,7 @@ public struct History: Sendable {
     public enum Cadence: Int, CaseIterable, Sendable {
         case slow = 1, live = 4, fast = 10, rapid = 20
         public static let demo = Self.slow
+        public var gapThreshold: Double { 2.5 * seconds }
         public var seconds: Double { 1 / Double(rawValue) }
     }
 
@@ -99,7 +102,7 @@ public struct History: Sendable {
         }
         let delta = samples.last.map { date.timeIntervalSince($0.date) } ?? 0
         let interval = !interrupted && delta > 0 ? delta : nil
-        let gap = interrupted || delta > cadence.seconds * 2.5
+        let gap = interrupted || delta > cadence.gapThreshold
         interrupted = false
         if let first = samples.first, date.timeIntervalSince(first.date) > Self.span {
             samples.removeFirst(samples.prefix { date.timeIntervalSince($0.date) > Self.span }.count)
@@ -219,6 +222,10 @@ public struct Ripple: Equatable, Sendable {
 }
 
 extension History {
+    public func noiseResponse(_ sensitivity: Sensitivity) -> Float {
+        ripples(sensitivity, noiseOnly: true).map(\.strengthNow).max() ?? 0
+    }
+
     public func ripples(_ sensitivity: Sensitivity, noiseOnly: Bool = false) -> [Ripple] {
         guard let end = samples.last?.date else { return [] }
         var waves: [Ripple] = []

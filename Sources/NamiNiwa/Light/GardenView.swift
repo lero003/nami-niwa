@@ -4,13 +4,15 @@ struct SceneSettings: Equatable {
     var yaw: Float = -0.22
     var pitch: Float = 0.29
     var signal: Float = 0.5
-    var noise: Float = 0.24
+    var noise: Float? = 0.24
     var change: Float = 0
     var palette = 0
     var trails = false
     var zen = false
     var dim = false
     var still = false
+    var reduced = false
+    var lowPower = false
     var localized = false
     var sampleDate: Date?
     // World x, world depth, amplitude, age in seconds at the newest reading.
@@ -21,6 +23,30 @@ struct SceneSettings: Equatable {
 
     var orbit: SIMD4<Float>?
     var connections: [SIMD4<Float>] = []
+
+    // Keep the current layout and controls, but never flash in response to a new sample.
+    var display: Self {
+        guard reduced else { return self }
+        var frame = self
+        frame.still = true
+        frame.sampleDate = nil
+        frame.signal = 0.5
+        frame.noise = nil
+        frame.change = 0
+        frame.variation = 0
+        frame.packets = 0
+        frame.faultAge = nil
+        frame.waves = []
+        if var weights = orbit {
+            for i in 0..<3 where weights[i] > 0 { weights[i] = 0.85 }
+            frame.orbit = weights
+        }
+        for i in frame.connections.indices {
+            frame.connections[i].w = 1
+            frame.connections[i].z = -1
+        }
+        return frame
+    }
 }
 
 @MainActor
@@ -33,17 +59,42 @@ final class GardenView: MTKView {
     private var light: Float = 0
     private var energy = SIMD3<Float>(0.5, 0.24, 0)
     private(set) var failure: String?
+    var windowChanged: ((NSWindow?) -> Void)?
+    private var hiddenByWindow = false
+    private var displayedPoints: [SIMD4<Float>] = []
     var scene = SceneSettings() {
         didSet {
-            if oldValue.sampleDate != scene.sampleDate {
-                sampleElapsed = scene.still ? 0.18 : 0
-            }
-            if oldValue.still != scene.still {
-                lastFrame = nil
-                isPaused = scene.still
-            }
-            if scene.still && oldValue != scene { draw() }
+            guard oldValue != scene else { return }
+            if oldValue.sampleDate != scene.sampleDate { sampleElapsed = 0 }
+            if oldValue.lowPower != scene.lowPower { preferredFramesPerSecond = scene.lowPower ? 15 : 30 }
+            if oldValue.still != scene.still { updateTimer() }
+            if scene.still && !hiddenByWindow { needsDisplay = true }
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let windowChanged else { return } // ScreenSaverView owns its timer.
+        windowChanged(window)
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(visibilityChanged),
+                               name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        visibilityChanged()
+    }
+
+    @objc private func visibilityChanged() {
+        hiddenByWindow = window?.occlusionState.contains(.visible) != true
+        updateTimer()
+        if !hiddenByWindow { needsDisplay = true }
+    }
+
+    private func updateTimer() {
+        lastFrame = nil
+        isPaused = hiddenByWindow || scene.still
+        enableSetNeedsDisplay = scene.still
     }
 
     override init(frame: CGRect, device: MTLDevice?) {
@@ -65,7 +116,7 @@ final class GardenView: MTKView {
     required init(coder: NSCoder) { fatalError("Use init(frame:device:)") }
 
     override func draw(_ dirtyRect: CGRect) {
-        guard let pipeline, let buffer = queue?.makeCommandBuffer(),
+        guard !hiddenByWindow, let pipeline, let buffer = queue?.makeCommandBuffer(),
               let pass = currentRenderPassDescriptor, let surface = currentDrawable else { return }
         let now = CACurrentMediaTime()
         let dt = Float(min(0.1, now - (lastFrame ?? now)))
@@ -74,12 +125,25 @@ final class GardenView: MTKView {
             elapsed += dt
             sampleElapsed += dt
         }
-        let target = SIMD3(scene.signal, scene.noise, scene.change)
+        let target = SIMD3(scene.signal, scene.noise ?? 0.24, scene.change)
         let rate = SIMD3<Float>(3.2, 3.2, target.z > energy.z ? 10 : 5)
         energy += (target - energy) * (scene.still ? SIMD3(repeating: 1) : 1 - exp(-dt * rate))
         light += (scene.variation - light) * (scene.still ? 1 : 1 - exp(-dt * 3))
+        var frame = scene
+        // Smooth anonymous rank slots without matching networks across snapshots.
+        if !scene.still && !displayedPoints.isEmpty {
+            let blend = 1 - exp(-dt * 4)
+            for i in frame.connections.indices where i >= 2 {
+                let old = i < displayedPoints.count ? displayedPoints[i] : SIMD4<Float>(0,0,-1,0)
+                frame.connections[i].w = old.w + (frame.connections[i].w - old.w) * blend
+                if old.z >= 0 && frame.connections[i].z >= 0 {
+                    frame.connections[i].z = old.z + (frame.connections[i].z - old.z) * blend
+                }
+            }
+        }
+        displayedPoints = frame.connections
         pipeline.encode(buffer: buffer, pass: pass, width: Float(drawableSize.width),
-                        scene: scene, elapsed: elapsed, energy: energy, sampleElapsed: sampleElapsed, light: light)
+                        scene: frame, elapsed: elapsed, energy: energy, sampleElapsed: sampleElapsed, light: light)
         buffer.present(surface)
         buffer.commit()
     }
@@ -132,7 +196,7 @@ struct ParticleRenderer {
         let otherCount = max(0, points.count - 2)
         let perRecord = min(30_720, 139_200 / max(1, otherCount))
         var params = (
-            SIMD4<Float>(Float(points.count),aspect,Float(perRecord),0),
+            SIMD4<Float>(Float(points.count),aspect,Float(perRecord),scene.noise == nil ? 0 : 1),
             SIMD4<Float>(elapsed, scale, 1.65, scene.trails ? 1 : 0),
             SIMD4<Float>(scene.yaw + drift, scene.pitch, energy.x, energy.y),
             SIMD4<Float>(scene.localized ? 0 : energy.z, Float(scene.palette), scene.dim ? 0.13 : 1, scene.zen ? 1 : 0),

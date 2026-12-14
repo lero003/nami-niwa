@@ -9,7 +9,7 @@ struct TimelinePanel: View {
     private var rows: [Second] { monitor.history.timeline.seconds }
 
     var body: some View {
-        let end = rows.last?.id ?? 0
+        let end = rows.last?.id
         let focus = selected ?? end
         let row = rows.last { $0.id == focus }
         let marked = rows.filter { !$0.marks.isEmpty }
@@ -22,8 +22,10 @@ struct TimelinePanel: View {
                     .disabled(rows.isEmpty)
             }
             HStack {
-                Text(Date(timeIntervalSince1970: Double(focus)), format: .dateTime.hour().minute().second())
-                    .monospacedDigit()
+                if let focus, !rows.isEmpty {
+                    Text(Date(timeIntervalSince1970: Double(focus)), format: .dateTime.hour().minute().second())
+                        .monospacedDigit()
+                } else { Text("—") }
                 if let row, !row.marks.isEmpty {
                     Label("\(row.marks.count) 件", systemImage: "bookmark.fill").foregroundStyle(.yellow)
                 }
@@ -33,10 +35,15 @@ struct TimelinePanel: View {
                         Button(markedRow.date.formatted(date: .omitted, time: .standard)) { selected = markedRow.id }
                     }
                 }.fixedSize().disabled(marked.isEmpty)
-                Button("5 分前") { selected = end - 300 }
-                Button("最新") { selected = nil }
+                Button("5 分前") { selected = monitor.history.timeline.fiveMinutesAgo }
+                    .disabled(monitor.history.timeline.fiveMinutesAgo == nil)
+                Button("最新") { selected = nil }.disabled(rows.isEmpty)
             }
-            TimelineGraph(rows: rows, focus: focus, selected: $selected)
+            if let focus, !rows.isEmpty {
+                TimelineGraph(rows: rows, focus: focus, selected: $selected)
+            } else {
+                Text("履歴を待っています").frame(maxWidth: .infinity).frame(height: 110)
+            }
             HStack {
                 Text("30 分前"); Spacer(); Text("20 分前"); Spacer(); Text("10 分前"); Spacer(); Text("現在")
             }.foregroundStyle(.secondary).font(.caption)
@@ -48,12 +55,20 @@ struct TimelinePanel: View {
                 summary("ノイズ · dBm", row?.noise, .orange)
                 summary("SNR · dB", row?.snr, Color(red: 0.66, green: 0.66, blue: 1))
             }.monospacedDigit().frame(maxWidth: .infinity)
+            if row?.followsGap == true {
+                Text("中断あり。この秒の集計は再開後の値だけです。").foregroundStyle(.orange)
+            }
             Text(row == nil ? "この秒の記録はありません。" : "線は受信強度の平均、帯は最小〜最大です。ドラッグで時刻を選べます。")
                 .foregroundStyle(.secondary).font(.callout)
         }
         .frame(width: 504).padding(20)
         .background(Color(red: 0.055, green: 0.075, blue: 0.11))
-        .onChange(of: end) { if focus < end - Timeline.span + 1 || focus > end { selected = nil } }
+        .onChange(of: end) {
+            guard let end, let focus, focus >= end - Timeline.span + 1, focus <= end else {
+                selected = nil
+                return
+            }
+        }
     }
 
     private func summary(_ name: String, _ metric: Summary?, _ tint: Color) -> some View {

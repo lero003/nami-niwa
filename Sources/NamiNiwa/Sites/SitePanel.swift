@@ -11,6 +11,16 @@ struct SitePanel: View {
     @State private var confirmClear = false
 
     var body: some View {
+        let available = NSApp.mainWindow?.screen?.visibleFrame.size ?? CGSize(width: 1000, height: 800)
+        ScrollView([.horizontal, .vertical]) {
+            content
+        }
+        .frame(width: min(860, available.width - 40), height: min(650, available.height - 100))
+        .background(Color(red: 0.034, green: 0.047, blue: 0.076))
+        .preferredColorScheme(.dark)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 12) {
                 Label("2 地点の比較", systemImage: "point.3.connected.trianglepath.dotted")
@@ -51,8 +61,6 @@ struct SitePanel: View {
             }
         }
         .monospacedDigit().padding(22).frame(width: 860, height: 650, alignment: .top)
-        .background(Color(red: 0.034, green: 0.047, blue: 0.076))
-        .preferredColorScheme(.dark)
         .disabled(session.busy)
         .task { await session.begin() }
         .onDisappear { session.playing = false }

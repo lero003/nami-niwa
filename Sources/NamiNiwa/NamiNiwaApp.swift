@@ -19,9 +19,11 @@ struct NamiNiwaApp: App {
 struct GardenScreen: View {
     @State private var monitor = Monitor()
     @State private var sites = SiteSession()
-    @State private var zen = false
+    @State private var viewing = ViewingMode()
+    private var zen: Bool { viewing.active }
+    private var useCache: Bool { includeCachedBands && (style == .links || style == .orbit) }
+    @AppStorage("lowPower") private var lowPower = false
     @State private var showData = false
-    @State private var enteredFullScreen = false
     @State private var yaw: Float = -0.22
     @State private var pitch: Float = 0.29
     @State private var origin: SIMD2<Float>?
@@ -48,20 +50,22 @@ struct GardenScreen: View {
         let sample = monitor.current
         let reading = sample?.reading
         let signal = Float((reading?.signal ?? -65) + 90) / 60
-        let noise = Float((reading?.noise ?? -100) + 100) / 30
         let showTraffic = style != .links && (monitor.measureTraffic || monitor.input == .demo)
-        let waves = localized || style == .links ? monitor.history.ripples(sensitivity, noiseOnly: style == .links) : []
-        let response = style == .links ? (waves.first?.strengthNow ?? 0) : Float(sample?.response(sensitivity) ?? 0)
+        let waves = localized && !reduceMotion ? monitor.history.ripples(sensitivity, noiseOnly: style == .links) : []
+        let response: Float
+        if localized || reduceMotion { response = 0 }
+        else if style == .links { response = monitor.history.noiseResponse(sensitivity) }
+        else { response = Float(sample?.response(sensitivity) ?? 0) }
         let light = monitor.history.networkLight(packets: showTraffic && packetLight,
                                                  errors: showTraffic && errorLight, reduceMotion: reduceMotion)
         return SceneSettings(yaw: yaw, pitch: pitch, signal: min(1, max(0, signal)),
-            noise: min(1, max(0, noise)), change: response,
+            noise: reading?.noiseWeight, change: response,
             palette: palette, trails: style == .trails, zen: zen, dim: reading == nil,
-            still: monitor.paused || reduceMotion,
+            still: monitor.paused, reduced: reduceMotion, lowPower: lowPower,
             localized: localized,
             sampleDate: sample?.date,
-            waves: localized ? waves.map(\.vector) : [],
-            variation: style != .links && adaptiveLight ? (monitor.variation?.glow ?? 0) : 0,
+            waves: waves.map(\.vector),
+            variation: !reduceMotion && style != .links && adaptiveLight ? (monitor.variation?.glow ?? 0) : 0,
             packets: light.packets, faultAge: light.faultAge,
             orbit: style == .orbit ? (includeCachedBands ? monitor.field : BandField(reading)).vector
                 : (style == .links ? .zero : nil),
@@ -75,7 +79,7 @@ struct GardenScreen: View {
             GeometryReader { geo in
                 let scene = settings(points)
                 ZStack {
-                    MetalSurface(scene: scene, failure: $failure)
+                    MetalSurface(scene: scene, viewing: viewing, failure: $failure)
                     if !zen && !points.isEmpty {
                         ConnectionLabels(points: points, demo: monitor.input == .demo)
                     }
@@ -99,14 +103,14 @@ struct GardenScreen: View {
                     yaw = start.x + Float(value.translation.width / geo.size.width) * 4
                     pitch = min(0.95, max(-0.75, start.y - Float(value.translation.height / geo.size.height) * 2.4))
                 }.onEnded { _ in origin = nil })
-                .onTapGesture(count: 2) { toggleZen() }
+                .onTapGesture(count: 2) { viewing.toggle() }
             }
             .ignoresSafeArea()
 
             if !zen {
                 VStack(spacing: 0) {
                     Header(monitor: monitor, palette: $palette, style: $style, sensitivity: $sensitivity,
-                           localized: $localized, reset: reset, zen: toggleZen)
+                           localized: $localized, reset: reset, zen: viewing.toggle)
                     if case .running(_, let elapsed) = monitor.trial {
                         TrialPrompt(elapsed: elapsed, order: monitor.order)
                     }
@@ -117,32 +121,36 @@ struct GardenScreen: View {
                     GardenControls(monitor: monitor, sites: sites,
                                    nearbyCount: style == .links && includeCachedBands ? max(0, points.count - 2) : nil,
                                    showData: $showData)
-                    Dashboard(monitor: monitor)
-                        .frame(height: showData ? nil : 0)
-                        .opacity(showData ? 1 : 0)
-                        .accessibilityHidden(!showData)
-                        .allowsHitTesting(showData)
+                    if showData { Dashboard(monitor: monitor) }
                 }
             } else {
-                Button("観賞を終了", action: toggleZen)
-                    .keyboardShortcut("f", modifiers: .command)
-                    .opacity(0)
+                VStack {
+                    if case .running(_, let elapsed) = monitor.trial {
+                        TrialPrompt(elapsed: elapsed, order: monitor.order)
+                    }
+                    if monitor.paused { Label("一時停止中", systemImage: "pause.fill") }
+                    Spacer()
+                }.padding(.top, 24).allowsHitTesting(false)
+                Group {
+                    Button("観賞を終了", action: viewing.toggle)
+                        .keyboardShortcut("f", modifiers: .command)
+                    Button(monitor.paused ? "再開" : "一時停止") { monitor.paused.toggle() }
+                        .keyboardShortcut(.space, modifiers: [])
+                }.opacity(0).allowsHitTesting(false)
             }
         }
         .foregroundStyle(.white)
-        .onExitCommand { if zen { toggleZen() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
-            zen = false
-            enteredFullScreen = false
-        }
-        .task(id: CacheKey(channel: monitor.current?.reading.channel, input: monitor.input,
-                           enabled: includeCachedBands, paused: monitor.paused)) {
-            await monitor.refreshCache(enabled: includeCachedBands)
+        .onExitCommand { if zen { viewing.toggle() } }
+        .task { await monitor.watchConnection() }
+        .task(id: CacheKey(segment: monitor.segment, channel: monitor.current?.reading.channel,
+                           input: monitor.input, enabled: useCache, paused: monitor.paused)) {
+            await monitor.refreshCache(enabled: useCache)
         }
         .task(id: RunKey(input: monitor.input, paused: monitor.paused, cadence: monitor.cadence)) { await monitor.run() }
     }
 
     private struct CacheKey: Equatable {
+        let segment: Int
         let channel: String?
         let input: Input
         let enabled, paused: Bool
@@ -158,27 +166,16 @@ struct GardenScreen: View {
         yaw = -0.22
         pitch = 0.29
     }
-
-    private func toggleZen() {
-        let window = NSApp.keyWindow
-        zen.toggle()
-        if zen {
-            enteredFullScreen = window?.styleMask.contains(.fullScreen) == false
-            if enteredFullScreen { window?.toggleFullScreen(nil) }
-            NSCursor.setHiddenUntilMouseMoves(true)
-        } else if enteredFullScreen {
-            enteredFullScreen = false
-            if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
-        }
-    }
 }
 
 private struct MetalSurface: NSViewRepresentable {
     let scene: SceneSettings
+    let viewing: ViewingMode
     @Binding var failure: String?
 
     func makeNSView(context: Context) -> GardenView {
         let view = GardenView(frame: .zero, device: MTLCreateSystemDefaultDevice())
+        view.windowChanged = viewing.attach
         if let error = view.failure {
             Task { @MainActor in failure = error }
         }
@@ -186,6 +183,6 @@ private struct MetalSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ view: GardenView, context: Context) {
-        view.scene = scene
+        view.scene = scene.display
     }
 }
